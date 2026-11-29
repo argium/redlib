@@ -1459,12 +1459,28 @@ pub fn template(t: &impl Template) -> Response<Body> {
 		.unwrap_or_default()
 }
 
+/// Returns `path` when it is a same-site path, otherwise `/`. A single leading
+/// `/` is required: `//host` and `/\host` are read by browsers as another host,
+/// and control characters would split the `Location` header.
+pub fn sanitize_redirect_path(path: &str) -> String {
+	let is_same_site_path = path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\") && !path.chars().any(char::is_control);
+	if is_same_site_path {
+		path.to_string()
+	} else {
+		"/".to_string()
+	}
+}
+
+/// Redirects to a same-site path. Every caller goes through
+/// [`sanitize_redirect_path`], so user-supplied targets cannot leave the site.
 pub fn redirect(path: &str) -> Response<Body> {
+	let path = sanitize_redirect_path(path);
+	let escaped_path = htmlescape::encode_attribute(&path);
 	Response::builder()
 		.status(302)
 		.header("content-type", "text/html")
 		.header("Location", path)
-		.body(format!("Redirecting to <a href=\"{path}\">{path}</a>...").into())
+		.body(format!("Redirecting to <a href=\"{escaped_path}\">{escaped_path}</a>...").into())
 		.unwrap_or_default()
 }
 
@@ -1625,6 +1641,38 @@ mod tests {
 		let body = || Body::wrap_stream(futures_lite::stream::iter((0..10).map(|_| Ok::<_, std::io::Error>(vec![b'a'; 100]))));
 		assert_eq!(read_body_limited(body(), 1000).await.unwrap().len(), 1000);
 		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
+	}
+
+	use super::redirect;
+
+	#[test]
+	fn redirect_safety_rejects_offsite_targets() {
+		for target in [
+			"//example.invalid",
+			"/\\example.invalid",
+			"https://example.invalid",
+			"example.invalid",
+			"/ok\r\nSet-Cookie: x=1",
+			"",
+			"///example.invalid",
+			"/\t/example.invalid",
+		] {
+			let response = redirect(target);
+			assert_eq!(response.headers()["Location"], "/", "{target:?} must not be followed");
+		}
+		assert_eq!(redirect("/r/rust?x=1&y=2").headers()["Location"], "/r/rust?x=1&y=2");
+		assert_eq!(redirect("/").headers()["Location"], "/");
+	}
+
+	#[tokio::test]
+	async fn redirect_safety_escapes_fallback_body() {
+		let response = redirect("/\"><b>literal</b>");
+		let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+		let body = std::str::from_utf8(&body).unwrap();
+		assert_eq!(
+			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
+			"fallback body must escape the attribute"
+		);
 	}
 
 	async fn parsed_body(selftext: &str) -> String {
