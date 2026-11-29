@@ -15,6 +15,24 @@ const AUTH_ENDPOINT: &str = "https://www.reddit.com";
 
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Where token requests go: Reddit, or the loopback fake when a test has set one.
+fn auth_endpoint() -> &'static str {
+	#[cfg(test)]
+	if let Some(base) = crate::client::fake_upstream() {
+		return base;
+	}
+	AUTH_ENDPOINT
+}
+
+/// A wait between authentication attempts. Tests that use the fake do not sit through real delays.
+fn paced(wait: Duration) -> Duration {
+	#[cfg(test)]
+	if crate::client::fake_upstream().is_some() {
+		return Duration::from_millis(1);
+	}
+	wait
+}
+
 // Response from OAuth backend authentication
 #[derive(Debug, Clone)]
 pub struct OauthResponse {
@@ -68,6 +86,18 @@ pub struct Oauth {
 	pub(crate) backend: OauthBackendImpl,
 }
 
+#[cfg(test)]
+impl Oauth {
+	/// A client with a fixed token, for tests that must not contact Reddit.
+	pub(crate) fn offline_for_tests() -> Self {
+		Self {
+			headers_map: HashMap::from([("Authorization".to_owned(), "Bearer offline-test-token".to_owned())]),
+			expires_in: 3600,
+			backend: OauthBackendImpl::MobileSpoof(MobileSpoofAuth::new()),
+		}
+	}
+}
+
 impl Oauth {
 	/// Create a new OAuth client
 	pub(crate) async fn new() -> Self {
@@ -111,7 +141,7 @@ impl Oauth {
 				std::process::exit(1);
 			}
 
-			tokio::time::sleep(OAUTH_TIMEOUT).await;
+			tokio::time::sleep(paced(OAUTH_TIMEOUT)).await;
 		}
 	}
 
@@ -219,7 +249,7 @@ impl MobileSpoofAuth {
 impl OauthBackend for MobileSpoofAuth {
 	async fn authenticate(&mut self) -> Result<OauthResponse, AuthError> {
 		// Construct URL for OAuth token
-		let url = format!("{AUTH_ENDPOINT}/auth/v2/oauth/access-token/loid");
+		let url = format!("{}/auth/v2/oauth/access-token/loid", auth_endpoint());
 		let mut builder = CLIENT.post(&url);
 
 		// Add headers from spoofed client
@@ -334,8 +364,8 @@ impl GenericWebAuth {
 impl OauthBackend for GenericWebAuth {
 	async fn authenticate(&mut self) -> Result<OauthResponse, AuthError> {
 		// Construct URL for OAuth token
-		let url = "https://www.reddit.com/api/v1/access_token";
-		let mut builder = CLIENT.post(url);
+		let url = format!("{}/api/v1/access_token", auth_endpoint());
+		let mut builder = CLIENT.post(&url);
 
 		// Add minimal headers
 		builder = builder.header("Host", "www.reddit.com");
@@ -473,8 +503,9 @@ fn choose<T: Copy>(list: &[T]) -> T {
 mod tests {
 	use super::*;
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_mobile_spoof_backend() {
+	async fn live_reddit_mobile_spoof_backend() {
 		// Test MobileSpoofAuth backend specifically
 		let mut backend = MobileSpoofAuth::new();
 		let response = backend.authenticate().await;
@@ -486,9 +517,9 @@ mod tests {
 		assert!(!backend.get_headers().is_empty());
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "todolol"]
-	async fn test_generic_web_backend() {
+	async fn live_reddit_generic_web_backend() {
 		// Test GenericWebAuth backend specifically
 		let mut backend = GenericWebAuth::new();
 		let response = backend.authenticate().await;
@@ -499,26 +530,30 @@ mod tests {
 		assert!(!backend.user_agent().is_empty());
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_oauth_client() {
+	async fn live_reddit_oauth_client() {
 		// Integration test - tests the overall Oauth client
 		assert!(OAUTH_CLIENT.load_full().headers_map.contains_key("Authorization"));
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_oauth_client_refresh() {
+	async fn live_reddit_oauth_client_refresh() {
 		force_refresh_token().await;
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_oauth_token_exists() {
+	async fn live_reddit_oauth_token_exists() {
 		let client = OAUTH_CLIENT.load_full();
 		let auth_header = client.headers_map.get("Authorization").unwrap();
 		assert!(auth_header.starts_with("Bearer "));
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_oauth_headers_len() {
+	async fn live_reddit_oauth_headers_len() {
 		assert!(OAUTH_CLIENT.load_full().headers_map.len() >= 3);
 	}
 

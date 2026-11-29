@@ -1445,7 +1445,9 @@ pub fn to_absolute_url(relative_path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use super::{deflate_compress, deflate_decompress, format_num, format_url, render_bullet_lists, rewrite_emotes, rewrite_urls, url_path_basename, Post, Preferences};
+	#[cfg(feature = "online-tests")]
+	use super::Post;
+	use super::{deflate_compress, deflate_decompress, format_num, format_url, render_bullet_lists, rewrite_emotes, rewrite_urls, url_path_basename, Preferences};
 
 	#[test]
 	fn format_num_works() {
@@ -1558,15 +1560,17 @@ mod tests {
 		assert_eq!(rewrite_urls(input), output);
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_fetching_subreddit_quarantined() {
+	async fn live_reddit_fetching_subreddit_quarantined() {
 		let subreddit = Post::fetch("/r/drugs", true).await;
 		assert!(subreddit.is_ok());
 		assert!(!subreddit.unwrap().0.is_empty());
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_fetching_nsfw_subreddit() {
+	async fn live_reddit_fetching_nsfw_subreddit() {
 		// Gonwild is a place for closed, Euclidean Geometric shapes to exchange their nth terms for karma; showing off their edges in a comfortable environment without pressure.
 		// Find a good sub that is tagged NSFW but that actually isn't in case my future employers are watching (they probably are)
 		// switched from randnsfw as it is no longer functional.
@@ -1575,8 +1579,9 @@ mod tests {
 		assert!(!subreddit.unwrap().0.is_empty());
 	}
 
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_fetching_ws() {
+	async fn live_reddit_fetching_ws() {
 		let subreddit = Post::fetch("/r/popular", false).await;
 		assert!(subreddit.is_ok());
 		for post in subreddit.unwrap().0 {
