@@ -613,7 +613,7 @@ mod tests {
 	fn listener_for(args: &[&str]) -> Result<SocketAddr, String> {
 		let matches = cli()
 			.try_get_matches_from(std::iter::once("redlib").chain(args.iter().copied()))
-			.map_err(|e| e.to_string())?;
+			.map_err(|error| error.to_string())?;
 		listener_address(&matches)
 	}
 

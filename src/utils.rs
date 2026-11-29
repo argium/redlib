@@ -1913,36 +1913,6 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn redirect_safety_rejects_offsite_targets() {
-		for target in [
-			"//example.invalid",
-			"/\\example.invalid",
-			"https://example.invalid",
-			"example.invalid",
-			"/ok\r\nSet-Cookie: x=1",
-			"",
-			"///example.invalid",
-			"/\t/example.invalid",
-		] {
-			let response = redirect(target);
-			assert_eq!(response.headers()["Location"], "/", "{target:?} must not be followed");
-		}
-		assert_eq!(redirect("/r/rust?x=1&y=2").headers()["Location"], "/r/rust?x=1&y=2");
-		assert_eq!(redirect("/").headers()["Location"], "/");
-	}
-
-	#[tokio::test]
-	async fn redirect_safety_escapes_fallback_body() {
-		let response = redirect("/\"><b>literal</b>");
-		let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
-		let body = std::str::from_utf8(&body).unwrap();
-		assert_eq!(
-			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
-			"fallback body must escape the attribute"
-		);
-	}
-
 	#[tokio::test]
 	async fn flair_gallery_and_prefs_versioning_links_nsfw_bypass_returns_to_the_full_url() {
 		let mut request = Request::get("/r/rust/comments/abc/post/?sort=new&t=week").body(Body::empty()).unwrap();
@@ -1961,68 +1931,6 @@ mod tests {
 		let bypass = Request::get(format!("/settings/update/{link}")).body(Body::empty()).unwrap();
 		let location = crate::settings::update(bypass).await.unwrap().headers()["Location"].to_str().unwrap().to_string();
 		assert_eq!(location, "/r/rust/comments/abc/post/?sort=new&t=week", "{link}");
-	}
-
-	async fn parsed_body(selftext: &str) -> String {
-		super::parse_post(&serde_json::json!({ "data": { "selftext": selftext, "selftext_html": "<div class=\"md\"><p>reddit html</p></div>" } }))
-			.await
-			.body
-	}
-
-	#[tokio::test]
-	async fn parse_post_code_fence_escapes_raw_html() {
-		let body = parsed_body("```\ncode\n```\n\n<h2>heading</h2>\n\ntext <b>bold</b>").await;
-		assert!(body.contains("&lt;h2&gt;heading&lt;/h2&gt;"), "{body}");
-		assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
-		assert!(body.contains("<pre><code>code\n</code></pre>"), "{body}");
-	}
-
-	#[tokio::test]
-	async fn parse_post_code_fence_keeps_spoilers_and_autolinks() {
-		let body =
-			parsed_body(">!whole line spoiler!<\n\nmid-line >!hidden *bold* text!< and r/rust, /u/spez or u/ab_c.\n\n```\nr/rust >!not a spoiler!<\n```\n\n`u/inline >!code!<`")
-				.await;
-		assert!(body.starts_with("<div class=\"md\">"), "spoiler css needs a .md ancestor: {body}");
-		assert!(body.contains("<span class=\"md-spoiler-text\" tabindex=\"0\">whole line spoiler</span>"), "{body}");
-		assert!(body.contains("<span class=\"md-spoiler-text\" tabindex=\"0\">hidden <em>bold</em> text</span>"), "{body}");
-		assert!(body.contains("<a href=\"/r/rust\">r/rust</a>"), "{body}");
-		assert!(body.contains("<a href=\"/u/spez\">/u/spez</a>"), "{body}");
-		assert!(body.contains("<a href=\"/u/ab_c\">u/ab_c</a>"), "{body}");
-		assert!(body.contains("<pre><code>r/rust &gt;!not a spoiler!&lt;\n</code></pre>"), "code fences are literal: {body}");
-		assert!(body.contains("<code>u/inline &gt;!code!&lt;</code>"), "inline code is literal: {body}");
-	}
-
-	#[tokio::test]
-	async fn parse_post_code_fence_keeps_ordinary_block_quotes() {
-		let body = parsed_body("```\ncode\n```\n\n> quoted text\n").await;
-		assert!(body.contains("<blockquote>"), "{body}");
-		assert!(!body.contains("md-spoiler-text"), "{body}");
-	}
-
-	#[tokio::test]
-	async fn parse_post_without_code_fence_uses_reddit_html() {
-		assert_eq!(parsed_body("plain text").await, "<div class=\"md\"><p>reddit html</p></div>");
-	}
-
-	const TEST_DECOMPRESSED_LIMIT: u64 = 1024 * 1024;
-
-	#[test]
-	fn dos_and_shortlink_limits_deflate_output_is_capped() {
-		let bomb = deflate_compress(vec![0; 2 * 1024 * 1024]).unwrap();
-		assert!(bomb.len() < 10_000, "the fixture should be a small payload that expands: {} bytes", bomb.len());
-		let error = deflate_decompress_limited(bomb, 1024 * 1024).unwrap_err();
-		assert!(error.contains("exceeds"), "{error}");
-
-		let at_limit = deflate_compress(vec![7; 1024]).unwrap();
-		assert_eq!(deflate_decompress_limited(at_limit.clone(), 1024).unwrap().len(), 1024);
-		assert!(deflate_decompress_limited(at_limit, 1023).is_err());
-	}
-
-	#[tokio::test]
-	async fn dos_and_shortlink_limits_body_reader_stops_at_the_cap() {
-		let body = || Body::wrap_stream(futures_lite::stream::iter((0..10).map(|_| Ok::<_, std::io::Error>(vec![b'a'; 100]))));
-		assert_eq!(read_body_limited(body(), 1000).await.unwrap().len(), 1000);
-		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
 	}
 
 	fn listing_fixture() -> serde_json::Value {
@@ -2071,6 +1979,98 @@ mod tests {
 		assert_eq!(gating_metadata::<String>(Err("down".to_string()), true), Err("down".to_string()));
 		assert_eq!(gating_metadata::<String>(Err("down".to_string()), false), Ok(String::new()));
 		assert_eq!(gating_metadata(Ok("sub".to_string()), true), Ok("sub".to_string()));
+	}
+
+	const TEST_DECOMPRESSED_LIMIT: u64 = 1024 * 1024;
+
+	#[test]
+	fn dos_and_shortlink_limits_deflate_output_is_capped() {
+		let bomb = deflate_compress(vec![0; 2 * 1024 * 1024]).unwrap();
+		assert!(bomb.len() < 10_000, "the fixture should be a small payload that expands: {} bytes", bomb.len());
+		let error = deflate_decompress_limited(bomb, 1024 * 1024).unwrap_err();
+		assert!(error.contains("exceeds"), "{error}");
+
+		let at_limit = deflate_compress(vec![7; 1024]).unwrap();
+		assert_eq!(deflate_decompress_limited(at_limit.clone(), 1024).unwrap().len(), 1024);
+		assert!(deflate_decompress_limited(at_limit, 1023).is_err());
+	}
+
+	#[tokio::test]
+	async fn dos_and_shortlink_limits_body_reader_stops_at_the_cap() {
+		let body = || Body::wrap_stream(futures_lite::stream::iter((0..10).map(|_| Ok::<_, std::io::Error>(vec![b'a'; 100]))));
+		assert_eq!(read_body_limited(body(), 1000).await.unwrap().len(), 1000);
+		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
+	}
+
+	#[test]
+	fn redirect_safety_rejects_offsite_targets() {
+		for target in [
+			"//example.invalid",
+			"/\\example.invalid",
+			"https://example.invalid",
+			"example.invalid",
+			"/ok\r\nSet-Cookie: x=1",
+			"",
+			"///example.invalid",
+			"/\t/example.invalid",
+		] {
+			let response = redirect(target);
+			assert_eq!(response.headers()["Location"], "/", "{target:?} must not be followed");
+		}
+		assert_eq!(redirect("/r/rust?x=1&y=2").headers()["Location"], "/r/rust?x=1&y=2");
+		assert_eq!(redirect("/").headers()["Location"], "/");
+	}
+
+	#[tokio::test]
+	async fn redirect_safety_escapes_fallback_body() {
+		let response = redirect("/\"><b>literal</b>");
+		let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+		let body = std::str::from_utf8(&body).unwrap();
+		assert_eq!(
+			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
+			"fallback body must escape the attribute"
+		);
+	}
+
+	async fn parsed_body(selftext: &str) -> String {
+		super::parse_post(&serde_json::json!({ "data": { "selftext": selftext, "selftext_html": "<div class=\"md\"><p>reddit html</p></div>" } }))
+			.await
+			.body
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_escapes_raw_html() {
+		let body = parsed_body("```\ncode\n```\n\n<h2>heading</h2>\n\ntext <b>bold</b>").await;
+		assert!(body.contains("&lt;h2&gt;heading&lt;/h2&gt;"), "{body}");
+		assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
+		assert!(body.contains("<pre><code>code\n</code></pre>"), "{body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_keeps_spoilers_and_autolinks() {
+		let body =
+			parsed_body(">!whole line spoiler!<\n\nmid-line >!hidden *bold* text!< and r/rust, /u/spez or u/ab_c.\n\n```\nr/rust >!not a spoiler!<\n```\n\n`u/inline >!code!<`")
+				.await;
+		assert!(body.starts_with("<div class=\"md\">"), "spoiler css needs a .md ancestor: {body}");
+		assert!(body.contains("<span class=\"md-spoiler-text\" tabindex=\"0\">whole line spoiler</span>"), "{body}");
+		assert!(body.contains("<span class=\"md-spoiler-text\" tabindex=\"0\">hidden <em>bold</em> text</span>"), "{body}");
+		assert!(body.contains("<a href=\"/r/rust\">r/rust</a>"), "{body}");
+		assert!(body.contains("<a href=\"/u/spez\">/u/spez</a>"), "{body}");
+		assert!(body.contains("<a href=\"/u/ab_c\">u/ab_c</a>"), "{body}");
+		assert!(body.contains("<pre><code>r/rust &gt;!not a spoiler!&lt;\n</code></pre>"), "code fences are literal: {body}");
+		assert!(body.contains("<code>u/inline &gt;!code!&lt;</code>"), "inline code is literal: {body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_keeps_ordinary_block_quotes() {
+		let body = parsed_body("```\ncode\n```\n\n> quoted text\n").await;
+		assert!(body.contains("<blockquote>"), "{body}");
+		assert!(!body.contains("md-spoiler-text"), "{body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_without_code_fence_uses_reddit_html() {
+		assert_eq!(parsed_body("plain text").await, "<div class=\"md\"><p>reddit html</p></div>");
 	}
 
 	#[test]
