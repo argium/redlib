@@ -1,6 +1,6 @@
 # Reddit response fixtures
 
-These files feed the fake Reddit in `src/fake_reddit.rs`. They are **recordings of real Reddit responses** with the identifying and content-bearing strings replaced. Everything else (field names, types, flags, counts, timestamps, nesting, status and headers) is as Reddit sent it. The one reply that is not a recording is marked **synthetic** below and in the test that uses it.
+These files feed the fake Reddit in `src/fake_reddit.rs`. They are **recordings of real Reddit responses** with the identifying and content-bearing strings replaced. Values that are kept are as Reddit sent them, except where a table below says a fixture was cut down (the listing keeps two of its 100 posts and its `dist` is set to 2). The one reply that is not a recording is marked **synthetic** below and in the test that uses it.
 
 ## Where each response comes from
 
@@ -14,7 +14,7 @@ Two sources: PRAW's recorded API traffic, and Redlib's own token exchange observ
 | `about_nsfw_community.json` | The `t5` thing `madaidan` with `over18: true`, from `GET /subreddits/premium/?limit=100&raw_json=1` in `TestSubreddits.test_premium__with_premium.json`. | 2020-06-27 | `display_name`, `url`, `title`, description and image fields |
 | `api_401_invalid_token.json` | `GET /api/v1/me?raw_json=1`, status 401 with `www-authenticate: Bearer realm="reddit", error="invalid_token"`, in `TestAuthImplicit.test_implicit__with_invalid_token.json`. | 2016-08-08 | nothing |
 
-The fake sends the response headers recorded with the 2020 listing: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`.
+The fake sends the response headers recorded with the 2020 listing on every API reply: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`. The 2018 listing body was recorded with different headers (only `content-type`, `server`, `x-moose` and `cache-control`), so its headers are not the recorded ones.
 
 **Observed live through Redlib's own client, 2026-11-29**, from the development network, with a throwaway probe that was not committed. The token values and session headers are replaced.
 
@@ -28,16 +28,16 @@ The web backend's request is the same exchange PRAW records for a read-only clie
 ## What these show, and what they do not
 
 - A real Reddit listing is `{"kind": "Listing", "data": {...}}` whose `children` are `t3` things with a boolean `over_18`. A real community is a `t5` thing with `over18` (no underscore). Redlib reads both spellings, and the tests exercise both.
-- **The listing was recorded for `/best`, and the fake serves it for `/r/all/hot.json`.** Reddit returns the same listing shape for those paths, but the recording is not of that exact request.
+- **The listing was recorded for `/best`, and the fake serves it for `/r/all/hot.json`.** The recording is not of that exact request. As evidence that the shape carries over, a real listing recorded for `GET /r/popular/hot?limit=100&raw_json=1` on 2026-04-13 (`TestSubmission.test_hide_multiple_in_batches.json`) has the same `kind`, one more envelope key (`geo_filter`), 31 more post keys and two fewer (`parent_whitelist_status`, `whitelist_status`), every field Redlib reads for a post, and a boolean `over_18`. That 2026 listing has no NSFW post, so it cannot replace the 2018 one.
 - **The community was recorded inside a listing, and the fake serves it as the reply to `/r/<name>/about.json`.** An `about` reply is the same `{"kind": "t5", "data": {...}}` thing. A real 2023 `about` reply (`TestSubreddit.test_submit_image.json`) has 17 more fields than the listing item (for example `allow_chat_post_creation`, `coins`, `should_archive_posts`). Redlib does not read them.
-- **The PRAW recordings are from 2016 to 2020.** Reddit's API may have changed since. A passing test shows how Redlib handles these responses, not that today's Reddit sends exactly this.
+- **The PRAW recordings are old.** The data replies are from 2018 and 2020 and the `401` is from 2016 (the `about` comparison above uses a 2023 recording, and the listing comparison a 2026 one). Reddit's API may have changed since. A passing test shows how Redlib handles these responses, not that today's Reddit sends exactly this.
 - **Synthetic:** the `503` the mobile token endpoint returns during the first refresh in the OAuth recovery test is an injected outage. How Reddit's auth endpoint answers an outage has not been observed, so only the status is meaningful. The test shows Redlib survives such a failure, not that Reddit fails this way.
 - **Not observed:** the mobile exchange's request body and headers are checked by the fake only for their shape (Basic credentials and a JSON body starting with `{"scopes"`), and Redlib addresses the fake by IP, so the `Host` header cannot be checked there.
 - **Not recorded:** a data response (listing or about) from today. See below.
 
 ## Why no data response was recorded from today
 
-Reddit's edge returns `403` with the page "You've been blocked by network security" to data requests from the development network. That included Redlib's own authenticated request (its token, its browser emulation, `oauth.reddit.com`) as well as plain `curl`. The token exchange above works from the same network, so the block is a property of that connection's reputation, not of Redlib's access path. Recording today's data responses has to be done from a network Reddit accepts, and `cargo test-live-reddit` is the profile for live runs.
+Reddit's edge returns `403` with the page "You've been blocked by network security" to data requests from the development network. That included Redlib's own authenticated request (its token, its browser emulation, `oauth.reddit.com`) as well as plain `curl`, on 2026-11-29. The token exchange above succeeded from the same network in the same minutes. I do not know why the edge blocks this connection, and I have not tried another network. Recording today's data responses needs a network Reddit accepts, and `cargo test-live-reddit` is the profile for live runs.
 
 ## Sanitising
 
