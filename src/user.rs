@@ -185,10 +185,12 @@ pub async fn rss(req: Request<Body>) -> Result<Response<Body>, String> {
 
 #[cfg(test)]
 mod tests {
+	#[cfg(feature = "live-reddit-tests")]
 	use super::*;
 
+	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_fetching_user() {
+	async fn live_reddit_fetching_user() {
 		let user = user("spez").await;
 		assert!(user.is_ok());
 		assert!(user.unwrap().karma > 100);
