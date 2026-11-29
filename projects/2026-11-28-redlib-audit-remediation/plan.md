@@ -39,7 +39,7 @@ Where a milestone only changes CI or container files (Slice 7), a Rust unit test
 Redlib is a single-binary `hyper` + `tokio` HTTP server with no database; state lives in memory caches (`cached`, `ArcSwap`) and user cookies.
 
 - **Test policy:** Follow [the repository testing rules](../../AGENTS.md#testing). `cargo test --locked` and `node --test tests/js/` run the offline suite; use `cargo test --locked <test_name>` for focused Rust checks. The existing loopback tests stay in the offline suite.
-- **Current live-test isolation:** `cargo test-live-reddit` selects the named live profile. Its `live-reddit-tests` Cargo feature is off by default, so broad ignored-test switches do not select the live tests in an ordinary build. Normal server startup still contacts Reddit before binding. Existing subprocess tests avoid that path: version and startup-config tests exit before authentication, and `--healthcheck` runs only a loopback probe.
+- **Current live-test isolation:** `cargo test-live-reddit` selects the named live profile. Its `online-tests` Cargo feature is off by default, so broad ignored-test switches do not select the live tests in an ordinary build. Normal server startup still contacts Reddit before binding. Existing subprocess tests avoid that path: version and startup-config tests exit before authentication, and `--healthcheck` runs only a loopback probe.
 - **Lint and format gate:** `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
 
 ### Follow-up: Offline integration regressions
@@ -50,7 +50,7 @@ Redlib is a single-binary `hyper` + `tokio` HTTP server with no database; state 
 - **Delivery:** Follow the [PR split](#pull-request-delivery): #7 coverage belongs with the SFW-only fix if the fixture qualifies; #2 and conditional #13 stay in the remaining audit PR. No new tool requirement or live-service run.
 - **Scope:** Slice 8 (S8) starts with SFW-only route enforcement (#7); Slice 9 (S9) covers OAuth refresh recovery (#2) and, if cheap to reuse the startup fixture, the bind-exit gap (#13). Follow-up milestone identifiers use the same numbering as the original plan.
 
-**Locally implemented, not yet in the PR:** The 19 inherited live Reddit tests are behind the non-default `live-reddit-tests` feature, selected by `cargo test-live-reddit`. Discovery found all 19 with opt-in and none with default features, including `--include-ignored`. The change remains uncommitted; discovery does not show that live tests pass. No new live scenario is planned. Do not execute live tests or collect fresh responses without an explicit request for that live run.
+**Locally implemented, not yet in the PR:** The 19 inherited live Reddit tests are behind the non-default `online-tests` feature, selected by `cargo test-live-reddit`. Discovery found all 19 with opt-in and none with default features, including `--include-ignored`. The change remains uncommitted; discovery does not show that live tests pass. No new live scenario is planned. Do not execute live tests or collect fresh responses without an explicit request for that live run.
 
 **Fixture acceptance:** Start with existing authorised observations or an authoritative contract for the same endpoint and client path. Use the [SFW task](tasks-slice-2.md) and [OAuth task](tasks-slice-1.md) to find which responses to substantiate, not as proof of the upstream contract. Record the source, date or version, and limitations alongside each fixture. Preserve the method, path, relevant query, response status, headers, body shape and, for stateful cases, response order. Remove real credentials and personal data. A public rendered page can be evidence for what users saw, not for unobserved API headers or JSON. Label injected faults as synthetic. If evidence is insufficient, record the missing contract and defer the case; don't build a substitute response just to make a fix fail.
 
@@ -125,7 +125,7 @@ Upstream calls also lack timeouts, redirect-hop caps, clear `403`/`429` error ma
 
 Make OAuth construction fallible (`Oauth::try_new() -> Result<Self, String>`) so only startup exits on unrecoverable auth failure; runtime refreshes keep the existing client, log the error, and the token daemon retries after a delay. Protect `OAUTH_IS_ROLLING_OVER` with an RAII drop guard, spawn `401` refreshes onto Tokio rather than awaiting them inside request futures, replace panicking token-slice and header unwraps, and demote token/UUID logs to `trace!`.
 
-Give `CLIENT` a connect timeout and an idle read timeout (an idle timeout resets after each chunk, so long `/vid`, `/hls` and `/img` streams keep flowing), cap redirect recursion at 5 hops and fail on a missing `Location`, map HTTP `403`/`429` clearly without refreshing the token on non-rate-limited empty bodies, and return `Result` from the GitHub proxy helpers so failures become `502`. Gate live Reddit tests behind the non-default `live-reddit-tests` feature (CI removal of `NEXTEST_RETRIES: 10` follows in S7).
+Give `CLIENT` a connect timeout and an idle read timeout (an idle timeout resets after each chunk, so long `/vid`, `/hls` and `/img` streams keep flowing), cap redirect recursion at 5 hops and fail on a missing `Location`, map HTTP `403`/`429` clearly without refreshing the token on non-rate-limited empty bodies, and return `Result` from the GitHub proxy helpers so failures become `502`. Gate live Reddit tests behind the non-default `online-tests` feature (CI removal of `NEXTEST_RETRIES: 10` follows in S7).
 
 #### Slice 1 Milestones
 
@@ -170,7 +170,7 @@ During planning, a disposable Python BFS model checked the proposed OAuth rollov
 | M1.2 | `authentication_gives_up_with_an_error_after_falling_back_to_web_auth`, `authentication_returns_the_first_success` | `oauth` retry policy, no network | `cargo test --locked --lib oauth::tests::authentication` |
 | M1.3 | `client_times_out_when_upstream_stops_responding` (loopback socket), `redirect_path_*`, `upstream_failure_*` | `client` module, loopback only | `cargo test --locked --lib client::tests` |
 | M1.4 | `unreachable_update_source_becomes_bad_gateway` (closed loopback port), `fetched_text_is_served_with_its_content_type` | `main` binary, loopback only | `cargo test --locked --bin redlib` |
-| M1.5 | Default discovery excludes live tests, including broad ignored-test selection; the named live profile discovers them without executing them | Library test discovery | `cargo test --locked --lib -- --include-ignored --list`; `cargo test --locked --lib --features live-reddit-tests live_reddit_ -- --list` |
+| M1.5 | Default discovery excludes live tests, including broad ignored-test selection; the named live profile discovers them without executing them | Library test discovery | `cargo test --locked --lib -- --include-ignored --list`; `cargo test --locked --lib --features online-tests live_reddit_ -- --list` |
 | M1.6 | `device_identifiers_are_only_logged_at_trace` (capturing logger) | `oauth` logging | `cargo test --locked --lib oauth::tests::device_identifiers` |
 
 </details>

@@ -753,10 +753,10 @@ impl IntoHyperResponse for WreqResponse {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	use {crate::config::get_setting, sealed_test::prelude::*};
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	const POPULAR_URL: &str = "/r/popular/hot.json?&raw_json=1&geo_filter=GLOBAL";
 
 	#[tokio::test]
@@ -994,13 +994,13 @@ mod tests {
 		}
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_rate_limit_check() {
 		rate_limit_check().await.unwrap();
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[sealed_test(env = [("REDLIB_DEFAULT_SUBSCRIPTIONS", "rust")])]
 	fn live_reddit_default_subscriptions() {
 		tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
@@ -1012,14 +1012,14 @@ mod tests {
 		});
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_localization_popular() {
 		let val = json(POPULAR_URL.to_string(), false).await.unwrap();
 		assert_eq!("GLOBAL", val["data"]["geo_filter"].as_str().unwrap());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_obfuscated_share_link() {
 		let share_link = "/r/rust/s/kPgq8WNHRK".into();
@@ -1028,7 +1028,7 @@ mod tests {
 		assert_eq!(canonical_path(share_link, 3).await, Ok(Some(canonical_link)));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_private_sub() {
 		let link = json("/r/suicide/about.json?raw_json=1".into(), true).await;
@@ -1036,7 +1036,7 @@ mod tests {
 		assert_eq!(link, Err("private".into()));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_banned_sub() {
 		let link = json("/r/aaa/about.json?raw_json=1".into(), true).await;
@@ -1044,7 +1044,7 @@ mod tests {
 		assert_eq!(link, Err("banned".into()));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_gated_sub() {
 		// quarantine to false to specifically catch when we _don't_ catch it

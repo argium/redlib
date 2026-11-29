@@ -13,7 +13,7 @@ rust-version = "1.89"
 default-run = "redlib"
 
 [features]
-live-reddit-tests = []
+online-tests = []
 
 [dependencies]
 askama = { version = "0.14.0", default-features = false, features = [

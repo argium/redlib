@@ -13,7 +13,7 @@ The combined draft contains security fixes alongside unrelated audit work. Extra
 ## Starting context
 
 - The combined branch was at `a2dfd26`; the inspected `main` baseline was `ba116c1`. On execution, record the actual remote tips before using them. The published source still contains `justfile`; its deletion and the live gate are local changes. Record those separately in the ledger and leave the working copy intact.
-- The current Cargo alias lives in `.cargo/config.toml` and selects only `live_reddit_` library tests under the non-default `live-reddit-tests` feature in `Cargo.toml`. CI runs its default test selection in `.github/workflows/pull-request.yml` without that feature.
+- The current Cargo alias lives in `.cargo/config.toml` and selects only `live_reddit_` library tests under the non-default `online-tests` feature in `Cargo.toml`. CI runs its default test selection in `.github/workflows/pull-request.yml` without that feature.
 - Follow [the repository test policy](../../AGENTS.md#testing). [Slice 8](./tasks-slice-8.md) owns the evidence-gated SFW HTTP case; [Slice 9](./tasks-slice-9.md) owns OAuth recovery and the optional process-exit check. No fixture is assumed to qualify yet.
 
 ## Tasks

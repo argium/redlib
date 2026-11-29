@@ -38,7 +38,7 @@ jobs:
         with:
           tool: nextest
 
-      # This run does not enable the live-reddit-tests feature.
+      # This run does not enable the online-tests feature.
       - name: Run cargo nextest
         run: cargo nextest run --locked
 

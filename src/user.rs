@@ -317,7 +317,7 @@ mod tests {
 		assert!(crate::test_support::answer_without_fetching(rss, request).contains("RSS is disabled"));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_user() {
 		let user = user("spez").await;
