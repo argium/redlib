@@ -1713,7 +1713,6 @@ mod tests {
 		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
 	}
 
-
 	use super::redirect;
 
 	#[test]
@@ -1747,10 +1746,10 @@ mod tests {
 	}
 
 	use super::{
-		deflate_compress, deflate_decompress_limited, format_num, format_url, gating_metadata, render_bullet_lists, rewrite_emotes, rewrite_urls, should_be_nsfw_gated, url_path_basename,
-		Post, Preferences,
+		deflate_compress, deflate_decompress_limited, format_num, format_url, gating_metadata, render_bullet_lists, rewrite_emotes, rewrite_urls, should_be_nsfw_gated,
+		url_path_basename, Post, Preferences,
 	};
-	use hyper::{Body, Request};
+	use hyper::Request;
 	use sealed_test::prelude::*;
 
 	fn listing_fixture() -> serde_json::Value {
