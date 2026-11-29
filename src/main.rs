@@ -3,7 +3,8 @@
 #![allow(clippy::cmp_owned)]
 
 use cached::proc_macro::cached;
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::LazyLock;
 
 use futures_lite::FutureExt;
@@ -106,19 +107,38 @@ async fn style() -> Result<Response<Body>, String> {
 	)
 }
 
-#[tokio::main]
-async fn main() {
-	// Load environment variables
-	_ = dotenvy::dotenv();
+fn parse_flag(value: &str) -> Result<bool, String> {
+	match value.to_ascii_lowercase().as_str() {
+		"" | "n" | "no" | "f" | "false" | "off" | "0" => Ok(false),
+		"y" | "yes" | "t" | "true" | "on" | "1" => Ok(true),
+		_ => Err(format!("`{value}` is not a boolean (use true, false, 1, 0, on, off, yes or no)")),
+	}
+}
 
-	// Initialize logger
-	pretty_env_logger::init();
-
-	let matches = Command::new("Redlib")
+/// Builds the command line. `-4`/`-6` also read `IPV4_ONLY`/`IPV6_ONLY`, which must be
+/// a boolean (see [`parse_flag`]).
+fn cli() -> Command {
+	Command::new("Redlib")
 		.version(env!("CARGO_PKG_VERSION"))
 		.about("Private front-end for Reddit written in Rust ")
-		.arg(Arg::new("ipv4-only").short('4').long("ipv4-only").help("Listen on IPv4 only").num_args(0))
-		.arg(Arg::new("ipv6-only").short('6').long("ipv6-only").help("Listen on IPv6 only").num_args(0))
+		.arg(
+			Arg::new("ipv4-only")
+				.short('4')
+				.long("ipv4-only")
+				.env("IPV4_ONLY")
+				.value_parser(parse_flag)
+				.help("Listen on IPv4 only")
+				.action(ArgAction::SetTrue),
+		)
+		.arg(
+			Arg::new("ipv6-only")
+				.short('6')
+				.long("ipv6-only")
+				.env("IPV6_ONLY")
+				.value_parser(parse_flag)
+				.help("Listen on IPv6 only")
+				.action(ArgAction::SetTrue),
+		)
 		.arg(
 			Arg::new("redirect-https")
 				.short('r')
@@ -131,8 +151,7 @@ async fn main() {
 				.short('a')
 				.long("address")
 				.value_name("ADDRESS")
-				.help("Sets address to listen on")
-				.default_value("[::]")
+				.help("Sets address to listen on [default: [::], or 0.0.0.0 with -4]")
 				.num_args(1),
 		)
 		.arg(
@@ -155,7 +174,87 @@ async fn main() {
 				.default_value("604800")
 				.num_args(1),
 		)
-		.get_matches();
+}
+
+fn listener_address(matches: &ArgMatches) -> Result<SocketAddr, String> {
+	resolve_listener(
+		matches.get_one::<String>("address").map(String::as_str),
+		matches.get_one::<String>("port").expect("port has a default value"),
+		matches.get_flag("ipv4-only"),
+		matches.get_flag("ipv6-only"),
+	)
+}
+
+/// Decides the socket address to bind. Without `address` the wildcard address of
+/// the chosen family is used (IPv6, which also accepts IPv4 on most systems, unless
+/// `-4`). An explicit `address` is never replaced, and must match the family flag.
+/// Scoped IPv6 addresses such as `[fe80::1%3]` or `fe80::1%3` are supported.
+fn resolve_listener(address: Option<&str>, port: &str, ipv4_only: bool, ipv6_only: bool) -> Result<SocketAddr, String> {
+	if ipv4_only && ipv6_only {
+		return Err("--ipv4-only (-4) and --ipv6-only (-6) cannot be used together".to_string());
+	}
+	let port: u16 = port.parse().map_err(|_| format!("Cannot parse {port} as a port (expected 0-65535)"))?;
+
+	match address {
+		Some(address) => {
+			let formatted = if address.starts_with('[') || !address.contains(':') {
+				format!("{address}:{port}")
+			} else {
+				format!("[{address}]:{port}")
+			};
+			let socket: SocketAddr = formatted
+				.parse()
+				.map_err(|_| format!("Cannot parse {address} as an IP address (examples: 0.0.0.0, [::], 127.0.0.1)"))?;
+			if ipv4_only && socket.is_ipv6() {
+				return Err(format!("--ipv4-only (-4) conflicts with the IPv6 address {address}"));
+			}
+			if ipv6_only && socket.is_ipv4() {
+				return Err(format!("--ipv6-only (-6) conflicts with the IPv4 address {address}"));
+			}
+			Ok(socket)
+		}
+		None if ipv4_only => Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)),
+		None => Ok(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port)),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use sealed_test::prelude::*;
+
+	fn listener_for(args: &[&str]) -> Result<SocketAddr, String> {
+		let matches = cli()
+			.try_get_matches_from(std::iter::once("redlib").chain(args.iter().copied()))
+			.map_err(|error| error.to_string())?;
+		listener_address(&matches)
+	}
+
+	#[sealed_test(env = [("IPV4_ONLY", "false")])]
+	fn startup_config_and_bind_false_env_does_not_enable_ipv4_only() {
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "[::]:8080".parse().unwrap());
+	}
+	#[test]
+	fn startup_config_and_bind_explicit_address_is_kept_with_family_flag() {
+		assert_eq!(listener_for(&["--port", "8080", "-4", "-a", "127.0.0.1"]).unwrap(), "127.0.0.1:8080".parse().unwrap());
+	}
+
+	#[test]
+	fn startup_config_and_bind_conflicting_flags_are_errors() {
+		let error = listener_for(&["--port", "8080", "-4", "-6"]).unwrap_err();
+		assert!(error.contains("cannot be used together"), "{error}");
+	}
+}
+
+#[tokio::main]
+async fn main() {
+	// Load environment variables
+	_ = dotenvy::dotenv();
+
+	// Initialize logger
+	pretty_env_logger::init();
+
+	let matches = cli().get_matches();
 
 	match rate_limit_check().await {
 		Ok(()) => {
@@ -171,20 +270,12 @@ async fn main() {
 		}
 	}
 
-	let address = matches.get_one::<String>("address").unwrap();
-	let port = matches.get_one::<String>("port").unwrap();
 	let hsts = matches.get_one("hsts").map(|m: &String| m.as_str());
 
-	let ipv4_only = std::env::var("IPV4_ONLY").is_ok() || matches.get_flag("ipv4-only");
-	let ipv6_only = std::env::var("IPV6_ONLY").is_ok() || matches.get_flag("ipv6-only");
-
-	let listener = if ipv4_only {
-		format!("0.0.0.0:{port}")
-	} else if ipv6_only {
-		format!("[::]:{port}")
-	} else {
-		[address, ":", port].concat()
-	};
+	let listener = listener_address(&matches).unwrap_or_else(|error| {
+		eprintln!("{error}");
+		std::process::exit(1);
+	});
 
 	println!("Starting Redlib...");
 
@@ -411,7 +502,7 @@ async fn main() {
 
 	println!("Running Redlib v{} on {listener}!", env!("CARGO_PKG_VERSION"));
 
-	let server = app.listen(&listener);
+	let server = app.listen(&listener.to_string());
 
 	// Run this server for... forever!
 	if let Err(e) = server.await {
