@@ -4,85 +4,90 @@ Audit remediation for Redlib `0.40.0`: 51 items, grouped by type and ranked by c
 
 **Criticality** is a judgement of impact times likelihood: **High** means real impact that is easy or common to hit, **Medium** means real but conditional or contained, **Low** means rare, cosmetic or hardening only.
 
-**Verified** says how each item was checked:
+**Verified** says whether the fix was tested against real or synthetic data:
 
-- **live:** observed against real Reddit or a real running instance.
-- **local:** observed running the real binary, container or bundled file on a development machine, but not against live Reddit.
-- **synthetic:** shown with a fixture or test that failed before the fix and passes now.
-- **measured:** measured in a browser or by computation on rendered fixtures.
+- **real:** tested against real Reddit content, or against the real shipped files and artifacts as they run: a real Reddit response, a real Dockerfile build, the real bundled `hls.js`, the real stylesheet.
+- **synthetic:** tested with made-up input: fixtures, hand-built requests or files, test doubles, or rendered fixture pages. This holds even when the run used the real binary or a real browser.
 - **not verified:** read only, or never run.
+
+**Existing test coverage** lists the automated offline tests that cover each change. Live-service tests are separate (`cargo test-live-reddit`).
+
+- **unit:** calls a function, renders a template or runs a handler in-process, or runs a script in Node with fakes. No browser runs.
+- **integration:** crosses a real boundary: it spawns the built binary (`tests/`), or talks to the real server or client over a loopback socket. Uses local inputs or fakes; no live services.
+- **none:** no offline automated regression test identified.
 
 Items #1, #9, #14 and #39 were dropped as speculative and are not listed.
 
 ## Security (10)
 
-| Rank | # | Issue | Criticality | Verified | Why |
-|---|---|---|---|---|---|
-| 1 | 3 | HTML injection in code-fence posts | High | live | A real post on an unpatched instance renders raw `<h2>`/`<hr>`. The redirect payload is only on test pages. |
-| 2 | 7 | SFW-only mode bypass | High | synthetic | Red tests. The handler wiring is read only. |
-| 3 | 5 | Open redirects | High | synthetic | Red tests. |
-| 4 | 4 | Memory exhaustion (cache, POST size, deflate bomb) | Medium | synthetic | Red tests, including a deflate bomb. |
-| 5 | 6 | `IPV4_ONLY=false` overrides `--address` | Medium | synthetic | Red tests. |
-| 6 | 8 | Invalid `redlib.toml` silently ignored | Medium | local | The built binary exits 1 on a bad file. |
-| 7 | 11 | Container workflow publishes after build failure | Medium | not verified | The workflow has never run on GitHub. |
-| 8 | 33 | Short-link IDs not validated | Low | synthetic | Red test. |
-| 9 | 45 | No HTTP header-read timeout | Low | synthetic | Loopback slow-header test. |
-| 10 | 53 | Auth error log can include the access token; `cookies()` reads the wrong header | Low | synthetic | Redaction test and `cookies()` test. |
+| Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
+|---|---|---|---|---|---|---|
+| 1 | 3 | HTML injection in code-fence posts | High | real | unit | A real post on an unpatched instance renders raw `<h2>`/`<hr>`. The redirect payload is only on test pages. |
+| 2 | 7 | SFW-only mode bypass | High | synthetic | unit | Red tests. The handler wiring is read only. |
+| 3 | 5 | Open redirects | High | synthetic | unit | Red tests. |
+| 4 | 4 | Memory exhaustion (cache, POST size, deflate bomb) | Medium | synthetic | unit | Red tests, including a deflate bomb. |
+| 5 | 6 | `IPV4_ONLY=false` overrides `--address` | Medium | synthetic | unit | Red tests. |
+| 6 | 8 | Invalid `redlib.toml` silently ignored | Medium | synthetic | unit + integration | The built binary exits 1 on a bad file. |
+| 7 | 11 | Container workflow publishes after build failure | Medium | not verified | none | The workflow has never run on GitHub. |
+| 8 | 33 | Short-link IDs not validated | Low | synthetic | unit | Red test. |
+| 9 | 45 | No HTTP header-read timeout | Low | synthetic | integration | Loopback slow-header test. |
+| 10 | 53 | Auth error log can include the access token; `cookies()` reads the wrong header | Low | synthetic | unit | Redaction test and `cookies()` test. |
 
 ## Bug fixes (27)
 
-| Rank | # | Issue | Criticality | Verified | Why |
-|---|---|---|---|---|---|
-| 1 | 2 | Auth outage during refresh exits the process | High | synthetic | Fake auth backend. |
-| 2 | 12 | Dockerfile, compose and ubuntu healthcheck broken | High | local | Podman builds failed before the fix. Each image reached healthy after. |
-| 3 | 15 | HLS recovery broken (`ErrorType` typo, endless retry) | High | local | The bundled `hls.js` has `ErrorTypes` only. Retry logic tested with fakes. |
-| 4 | 38 | Misleading Reddit error messages | Medium | live | The real 403 now shows the "blocked" message. |
-| 5 | 17 | Search breaks on `&`, `#`, `+`, `%` | Medium | synthetic | Red tests. |
-| 6 | 48 | Unencoded links, invalid and duplicate markup | Medium | synthetic | Red tests and a markup checker. |
-| 7 | 13 | Server errors exit `0` | Medium | local | Built binary exit codes. |
-| 8 | 10 | GitHub unreachable causes panics | Medium | synthetic | Loopback tests. |
-| 9 | 29 | No outbound HTTP timeouts | Medium | synthetic | Loopback tests. |
-| 10 | 21 | Keyboard accessibility gaps | Medium | measured | Chromium on rendered fixtures. |
-| 11 | 22 | Low contrast across themes | Medium | measured | Computed contrast ratios. |
-| 12 | 23 | Layout breakage (rows, popup, navbar) | Medium | measured | Chromium on rendered fixtures. |
-| 13 | 20 | Wiki shortcut drops the page | Medium | synthetic | Red test. |
-| 14 | 18 | Comment search matches HTML | Medium | synthetic | Red test. |
-| 15 | 25 | OpenSearch points at localhost | Medium | local | The local server's `/opensearch.xml` was checked. |
-| 16 | 28 | Config drift (`app.json`, autoplay default) | Medium | synthetic | Key-name test. |
-| 17 | 16 | RSS gating, escaping and `<link>` | Medium | synthetic | Fixture XML read back with the `rss` crate. |
-| 18 | 26 | Update checker `TypeError` | Low | synthetic | Node test with DOM fakes. |
-| 19 | 24 | Typography (px sizes, line-height, font loading) | Low | measured | Chromium. The font-loading part is read only. |
-| 20 | 51 | `color-scheme`, reduced motion, forced colours | Low | measured | Emulated in Chromium. |
-| 21 | 43 | Relative `og:` URLs | Low | synthetic | Red tests. |
-| 22 | 52 | `highlighted.js` missing on image/video threads | Low | synthetic | Render test. |
-| 23 | 27 | `/info.txt` mismatched values | Low | synthetic | Red test. |
-| 24 | 50 | Invalid gallery items | Low | synthetic | Red test. |
-| 25 | 19 | `rewrite_emotes` mispairs emotes | Low | synthetic | Hand-written fixture only. |
-| 26 | 46 | Missing `Vary: Accept-Encoding` | Low | synthetic | Header test. |
-| 27 | 32 | No panic boundary | Low | synthetic | Panicking test route. |
+| Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
+|---|---|---|---|---|---|---|
+| 1 | 2 | Auth outage during refresh exits the process | High | synthetic | unit | Fake auth backend. |
+| 2 | 12 | Dockerfile, compose and ubuntu healthcheck broken | High | real | none | Real Dockerfiles built in Podman. They failed before the fix and the images reached healthy after. |
+| 3 | 15 | HLS recovery broken (`ErrorType` typo, endless retry) | High | real | unit | The real bundled `hls.js` exposes `ErrorTypes` only. The retry logic was tested with fakes. |
+| 4 | 38 | Misleading Reddit error messages | Medium | real | unit | The real 403 now shows the "blocked" message. |
+| 5 | 17 | Search breaks on `&`, `#`, `+`, `%` | Medium | synthetic | unit | Red tests. |
+| 6 | 48 | Unencoded links, invalid and duplicate markup | Medium | synthetic | unit | Red tests and a markup checker. |
+| 7 | 13 | Server errors exit `0` | Medium | synthetic | integration (partial) | A loopback test checks the bind error, not the binary's exit code. |
+| 8 | 10 | GitHub unreachable causes panics | Medium | synthetic | integration | Loopback tests. |
+| 9 | 29 | No outbound HTTP timeouts | Medium | synthetic | integration | Loopback tests. |
+| 10 | 21 | Keyboard accessibility gaps | Medium | synthetic | unit | Chromium on rendered fixtures. |
+| 11 | 22 | Low contrast across themes | Medium | real | unit | Computed on the real shipped stylesheet. |
+| 12 | 23 | Layout breakage (rows, popup, navbar) | Medium | synthetic | none | Chromium on rendered fixtures. |
+| 13 | 20 | Wiki shortcut drops the page | Medium | synthetic | integration | Red test. |
+| 14 | 18 | Comment search matches HTML | Medium | synthetic | unit | Red test. |
+| 15 | 25 | OpenSearch points at localhost | Medium | synthetic | unit + integration | The local server's `/opensearch.xml` was checked. |
+| 16 | 28 | Config drift (`app.json`, autoplay default) | Medium | synthetic | unit | Key-name test. |
+| 17 | 16 | RSS gating, escaping and `<link>` | Medium | synthetic | unit | Fixture XML read back with the `rss` crate. |
+| 18 | 26 | Update checker `TypeError` | Low | synthetic | unit | Node test with DOM fakes. |
+| 19 | 24 | Typography (px sizes, line-height, font loading) | Low | synthetic | none | Chromium. The font-loading part is read only. |
+| 20 | 51 | `color-scheme`, reduced motion, forced colours | Low | real | unit | The real stylesheet was parsed for `color-scheme`. Reduced motion and forced colours were emulated on fixtures. |
+| 21 | 43 | Relative `og:` URLs | Low | synthetic | unit | Red tests. |
+| 22 | 52 | `highlighted.js` missing on image/video threads | Low | synthetic | unit | Render test. |
+| 23 | 27 | `/info.txt` mismatched values | Low | synthetic | unit | Red test. |
+| 24 | 50 | Invalid gallery items | Low | synthetic | unit | Red test. |
+| 25 | 19 | `rewrite_emotes` mispairs emotes | Low | synthetic | unit | Hand-written fixture only. |
+| 26 | 46 | Missing `Vary: Accept-Encoding` | Low | synthetic | unit + integration (static assets) | Header test. |
+| 27 | 32 | No panic boundary | Low | synthetic | integration | Panicking test route. |
 
 ## Features and improvements (14)
 
-| Rank | # | Issue | Criticality | Verified | Why |
-|---|---|---|---|---|---|
-| 1 | 34 | Request logs, `/healthz`, `--healthcheck` | Medium | local | Real binary tests, and Podman containers reached healthy. |
-| 2 | 37 | CI coverage, single release build, dependency pins | Medium | local | `actionlint`, Rust 1.89 check, lockfile unchanged. The CI itself never ran. |
-| 3 | 36 | Separate live-Reddit tests, drop 10 retries | Medium | local | The offline suite runs. |
-| 4 | 42 | Error, empty, gallery and copy feedback | Medium | synthetic | Render tests and JS tests. |
-| 5 | 41 | Mobile layout, touch targets, wide-mode width | Medium | measured | Chromium at several widths. |
-| 6 | 35 | JS caching, `hls.min.js` only when needed | Medium | synthetic | Route and header tests. |
-| 7 | 30 | Brotli quality 11 off the async threads | Low | not verified | Never benchmarked. A test checks it runs off the executor. |
-| 8 | 40 | Comment thread hierarchy and indent cap | Low | measured | Chromium. |
-| 9 | 47 | Coalesce duplicate fetches, cheaper lookups | Low | synthetic | Counter test on a stand-in fetch. |
-| 10 | 31 | `Preferences` built once per request | Low | not verified | Never benchmarked. |
-| 11 | 44 | Skip link and landmarks | Low | measured | Chromium keyboard check. |
-| 12 | 49 | Versioned settings export | Low | synthetic | Old and new export tests. |
-| 13 | 55 | Docker context, devcontainer, `justfile` | Low | local | Podman builds and `just` ran. The devcontainer was not tested. |
-| 14 | 54 | Monospace stack, labels, theme names, reset | Low | synthetic | Render tests. |
+| Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
+|---|---|---|---|---|---|---|
+| 1 | 34 | Request logs, `/healthz`, `--healthcheck` | Medium | real | unit + integration | The real binary served `/healthz`, and Podman containers reached healthy using a real Reddit OAuth token. |
+| 2 | 37 | CI coverage, single release build, dependency pins | Medium | not verified | none | Static checks only (`actionlint`, Rust 1.89 check, lockfile unchanged). The workflows never ran. |
+| 3 | 36 | Separate live-Reddit tests, drop 10 retries | Medium | real | none | The named live profile is discoverable only with the non-default feature; the live tests were not run for this change. |
+| 4 | 42 | Error, empty, gallery and copy feedback | Medium | synthetic | unit | Render tests and JS tests. |
+| 5 | 41 | Mobile layout, touch targets, wide-mode width | Medium | synthetic | none | Chromium at several widths. |
+| 6 | 35 | JS caching, `hls.min.js` only when needed | Medium | synthetic | unit + integration | Route and header tests. |
+| 7 | 30 | Brotli quality 11 off the async threads | Low | not verified | unit | Never benchmarked. A test checks it runs off the executor. |
+| 8 | 40 | Comment thread hierarchy and indent cap | Low | synthetic | unit | Chromium. |
+| 9 | 47 | Coalesce duplicate fetches, cheaper lookups | Low | synthetic | unit | Counter test on a stand-in fetch. |
+| 10 | 31 | `Preferences` built once per request | Low | not verified | unit | Never benchmarked. |
+| 11 | 44 | Skip link and landmarks | Low | synthetic | unit | Chromium keyboard check. |
+| 12 | 49 | Versioned settings export | Low | synthetic | unit | Old and new export tests. |
+| 13 | 55 | Docker context and devcontainer | Low | real | none | Podman builds ran. The devcontainer was not tested. |
+| 14 | 54 | Monospace stack, labels, theme names, reset | Low | synthetic | unit | Render tests. |
 
 ## Notes
 
 - **Grouping:** #8 and #11 are under Security because they fail open on a security setting or weaken the supply chain. #29 and #32 are under Bug fixes, though they could also count as hardening. #49 is under Features because versioning is its main purpose, not the emoji panic fix.
 - **#53:** it keeps only the auth-error redaction and the `cookies()` fix. The extra `info` logging of the token prefix and device IDs is unchanged, because admins use it to debug.
-- **Live checks:** only #3 and #38 were seen against real Reddit or a real instance, because the development machine's connection is blocked by Reddit's API. #3 is live for the raw HTML passthrough in a real post and synthetic for the redirect payload.
-- **Not verified:** #11, #30 and #31 are plainly unverified, and #37's CI workflow changes never ran on GitHub.
+- **Real data:** only #3 and #38 used real Reddit content. #3 is real for the raw HTML passthrough in a real post and synthetic for the redirect payload. The other real items ran real files or artifacts (Dockerfiles, containers, `hls.js`, the stylesheet, the test suite), because the development machine's connection is blocked by Reddit's API.
+- **Mixed evidence:** where an item has both kinds, the row shows the one that supports its main claim. #24 is synthetic, and its font-loading part is not verified.
+- **Not verified:** #11, #30, #31 and #37. #37's CI workflow changes never ran on GitHub.

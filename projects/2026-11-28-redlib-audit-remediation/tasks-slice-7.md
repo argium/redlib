@@ -3,12 +3,12 @@
 - **Status:** Complete except the `flake.nix` toolchain pin (blocked, see Task 4)
 - **Author:** Argi
 - **Created:** 2026-11-28
-- **Language:** GitHub Actions YAML, Dockerfile, Compose, Nix, Cargo, justfile (no Rust source changes)
+- **Language:** GitHub Actions YAML, Dockerfile, Compose, Cargo (no Rust source changes)
 - **Source:** [plan.md](./plan.md), Slice 7 (S7): Container Pipeline, CI Hardening, Supply-Chain Pinning & Dev Ergonomics
 
 ## Summary
 
-Every push to `main` builds the musl binaries twice, and the container workflow publishes images whether or not the build passed, from a binary it downloads from `releases/latest` (which ignores the draft release the build just made). The root `Dockerfile` cannot build under `compose.dev.yaml` or `heroku.yml`, every container healthcheck calls `wget` (absent from the Ubuntu image) and the PR workflow retries tests ten times without `--locked`. These tasks fix the pipeline, move every healthcheck to `redlib --healthcheck`, pin the supply chain and add the missing dev tooling. Each change is checked by running the tool it configures (actionlint, shellcheck, Podman builds and healthchecks, `just`), because a Rust test could only assert source text.
+Every push to `main` builds the musl binaries twice, and the container workflow publishes images whether or not the build passed, from a binary it downloads from `releases/latest` (which ignores the draft release the build just made). The root `Dockerfile` cannot build under `compose.dev.yaml` or `heroku.yml`, every container healthcheck calls `wget` (absent from the Ubuntu image) and the PR workflow retries tests ten times without `--locked`. These tasks fix the pipeline, move every healthcheck to `redlib --healthcheck`, pin the supply chain and improve devcontainer startup. Each change is checked by running the relevant tool (actionlint, shellcheck, Podman builds and healthchecks, Cargo or Node), because a Rust test could only assert source text.
 
 ## Starting Context
 
@@ -23,7 +23,7 @@ Existing code the tasks build on (verified against `21e354f`, the Slice 6 head; 
 Conventions and gotchas:
 
 - The working tree is CRLF (`core.autocrlf=true`); the index is LF. Container builds use an LF export (`git archive HEAD` plus the modified files) in `D:/src/redlib-scratch/s7`, never the CRLF tree.
-- Upstream workflows on `argium/redlib` have never run, and nothing is pushed, so no workflow here is run on GitHub. Evidence is `actionlint`, `shellcheck`, local Podman builds and `just`.
+- Upstream workflows on `argium/redlib` have never run, and nothing is pushed, so no workflow here is run on GitHub. Evidence comes from local checks, including `actionlint`, `shellcheck` and Podman builds.
 - Third-party actions that this slice adds or edits are pinned to a full commit SHA with the release tag in a comment, at the latest stable release (checked with `gh api` on 2026-11-28). Actions it does not edit (`docker/*`) stay as they are.
 - Podman here has 2 GiB of RAM, 8 CPUs and no Docker daemon. Reddit answers 403 from this network, which can stop a container reaching `healthy`.
 - No new crates; no Rust source changes.
@@ -162,23 +162,24 @@ Conventions and gotchas:
 
 ---
 
-### Task 4: Dev ergonomics: build context, devcontainer, Nix toolchain and `justfile` (M7.4)
+### Task 4: Dev ergonomics: build context and devcontainer (M7.4)
+
+The `justfile` was dropped from the merge scope. References to `just` in the verification history below describe earlier runs, not required tooling.
 
 #### Problem
 
-`.dockerignore` sends `.git` into every build, so each commit invalidates the `COPY . ./` layer. The devcontainer runs `cargo build` on every start. `flake.nix` floats `rust-bin.stable.latest` and sets `doCheck = false`. There is no `justfile`.
+`.dockerignore` sends `.git` into every build, so each commit invalidates the `COPY . ./` layer. The devcontainer runs `cargo build` on every start. `flake.nix` floats `rust-bin.stable.latest` and sets `doCheck = false`.
 
 #### Solution
 
 - `.dockerignore` lists `.git`; `.devcontainer/devcontainer.json` drops `postStartCommand`.
-- `justfile` defines `fmt`, `clippy`, `test` and `lint` (`default` lists the recipes).
 - `flake.nix` pins the toolchain and enables checks, **if the pinned version can build the locked dependencies**. `Cargo.toml` says `rust-version = "1.81"`, but the locked dependencies need 1.89 (see the MSRV table below). `flake.nix` is left unchanged and reported as a blocker instead of bumping silently.
 
 #### Notes
 
-- **Location:** `.dockerignore`, `.devcontainer/devcontainer.json`, `justfile`, `flake.nix`
+- **Location:** `.dockerignore`, `.devcontainer/devcontainer.json`
 
-- **Verify:** `just --list && just lint` and `just test` exit 0.
+- **Verify:** Check that `.dockerignore` excludes `.git` and the devcontainer does not build on start.
 
 - Not verified: Nix (not installed), the devcontainer itself.
 
@@ -201,7 +202,7 @@ Conventions and gotchas:
 
 #### Notes
 
-- **Verify:** `actionlint` clean; `shellcheck` clean on the scripts and every workflow `run:` block; `just --list && just lint`, `just test`; the Podman builds and healthchecks from Task 1; `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and `node --test tests/js/` exit 0; the MSRV probe results are recorded.
+- **Verify:** `actionlint` clean; `shellcheck` clean on the scripts and every workflow `run:` block; the Podman builds and healthchecks from Task 1; `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and `node --test tests/js/` exit 0; the MSRV probe results are recorded.
 
 - Boundary: local tools only. No GitHub, registry or Nix run.
 
@@ -239,7 +240,7 @@ Scratch logs, exports and replays are in `D:/src/redlib-scratch/s7`.
 - **#34 (wiring)**: `compose.yaml`, `compose.dev.yaml`, the three Dockerfiles and `redlib.container` (a sixth `wget` copy the plan did not list) now call `redlib --healthcheck`. The README documents the flag.
 - **#36 (CI part)**: `NEXTEST_RETRIES` removed; live tests are `#[ignore]`d since Slice 1.
 - **#37**: duplicate musl build removed; `--locked`, `rust-cache`, `clippy --all-targets`, current checkout and a PR container smoke build added. The RC pins are `=6.0.0-rc.31` and `=3.0.0-rc.14`, **not** the `rc.28`/`rc.10` named in the plan and in the old `Cargo.toml`, because `Cargo.lock` already holds rc.31 and rc.14 and the pins must not change it.
-- **#55**: `.git` ignored, `postStartCommand` removed, `justfile` added. `flake.nix` pin and checks are open.
+- **#55**: `.git` excluded from the build context and `postStartCommand` removed. The `justfile` and Nix changes are out of scope.
 
 ### MSRV probe (`cargo +<v> check --locked --all-targets`)
 

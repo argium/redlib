@@ -1,25 +1,25 @@
 # Redlib Audit Remediation — Plan
 
-- **Status:** Implemented (all 7 slices in draft PRs argium/redlib#1–#7)
+- **Status:** Original remediation implemented; offline integration follow-up in planning.
 - **Author:** Argi
 - **Created:** 2026-11-28
 - **Language:** Rust (with Askama HTML templates, CSS, vanilla JS, Docker, GitHub Actions)
-- **Spec:** None — criteria live in the milestones, sourced from [research.md](./research.md) (#1–#55) and [`intent.md`](./intent.md)
+- **Spec:** [Follow-up test isolation and regression evidence](./spec.md). The original seven slices use their historical milestones.
 
-> **Shorthand key:** `S1`–`S7` = Slices 1–7; `M<slice>.<n>` = Milestone `<n>` in `<slice>`; `#N` = ranked item number in [research.md](./research.md). Items marked `[Medium]` belong to Medium-value improvements (#45–#55); they are in scope.
+> **Shorthand key:** `S1`–`S9` = Slices 1–9 (S8–S9 are the planned follow-up); `M<slice>.<n>` = Milestone `<n>` in `<slice>`; `#N` = ranked item number in [research.md](./research.md). Items marked `[Medium]` belong to Medium-value improvements (#45–#55); they are in scope.
 
 ## Summary
 
 Redlib is a Rust web proxy and privacy-focused front-end for Reddit. The static audit ([research.md](./research.md)) confirmed 3 critical bugs, 25 important bugs, 16 high-value improvements, and 11 medium-value improvements across OAuth lifecycle safety, input/access security, performance, domain parsing, accessibility/typography, and container CI.
 
-This plan delivers 7 ordered vertical slices covering #1–#55, ordered by operational and security risk. Agreed requirements come from [research.md](./research.md) and the decisions recorded in [`intent.md`](./intent.md); signatures and tuning values marked "proposed" are implementation guidance that the task lists may refine.
+The seven original slices below record the audit implementation. The current plan covers [offline integration regressions](#follow-up-offline-integration-regressions) and [separate delivery of security fixes](#pull-request-delivery).
 
 ## Prerequisites
 
 - Rust toolchain >= 1.81 (`Cargo.toml` `rust-version = "1.81"`), `cargo-nextest` (optional; `cargo test` works locally).
 - **Approved decisions (2026-11-28, see [`intent.md`](./intent.md)):**
   1. **Scope:** All 55 items (#1–#55), including `[Medium]` milestones.
-  2. **PR delivery:** The 7-layer stack below.
+  2. **PR delivery:** Separate security-fix PRs, with the remaining audit work in one PR. This supersedes both the original stack and combined delivery.
   3. **#3 HTML sanitisation:** Escape `pulldown_cmark` `Event::Html`/`Event::InlineHtml` directly; no new crate.
   4. **#8 config errors:** Fail startup with a non-zero exit when an existing `redlib.toml` cannot be read or parsed.
   5. **#28 autoplay default:** Wire `REDLIB_DEFAULT_AUTOPLAY_VIDEOS` into `Config`.
@@ -29,36 +29,83 @@ This plan delivers 7 ordered vertical slices covering #1–#55, ordered by opera
 
 Every milestone needs two kinds of evidence before its slice is accepted:
 
-- **Regression unit test:** At least one `#[test]`/`#[tokio::test]` at the owning module's interface. It must fail against the pre-fix code (or a stub reproducing the defect) and pass after the fix. Tests run offline: they use pure functions, fixtures, or loopback sockets, never live Reddit or GitHub.
+- **Regression evidence:** For the original slices, retain the owning module's regression unit test. For follow-up fixes, choose the lowest layer that reproduces the defect: unit tests for local logic, offline integration tests for failures between components. The same test must fail against the pre-fix code for the intended reason and pass after the fix. A stub that assumes the defect is not evidence that the baseline had it.
 - **Verification:** The milestone's Acceptance Verification command passes, plus `cargo fmt --check` and `cargo clippy --locked --all-targets` on the slice.
 
-Where a milestone only changes CI or container files (Slice 7), a Rust unit test could only assert source text, which the repository instructions forbid. Those milestones use executable checks (`actionlint`, `docker build`, container healthcheck) as their regression evidence; this exception is revisited when Slice 7 is compiled.
+Where a milestone only changes CI or container files (Slice 7), a Rust unit test could only assert source text, which the repository instructions forbid. Those milestones use executable checks (`actionlint`, `docker build`, container healthcheck) as their regression evidence. This applies to the original Slice 7, not the offline test follow-up.
 
 ## Local Running and Integration Tests
 
 Redlib is a single-binary `hyper` + `tokio` HTTP server with no database; state lives in memory caches (`cached`, `ArcSwap`) and user cookies.
 
-- **Offline test isolation:** Existing tests call live Reddit and are retried 10× in CI (`NEXTEST_RETRIES: 10`). Slice 1 marks live-network tests `#[ignore = "requires live Reddit"]` and adds regression tests that need no network: pure decision functions (redirect following, upstream error mapping, OAuth retry policy) and loopback TCP sockets (client timeouts, unreachable GitHub). Later slices reuse the same pattern; a full `hyper` mock of Reddit is only added if a milestone cannot be proved this way.
-- **Lifecycle commands:**
-  - Offline unit + mock integration tests: `cargo test --locked -- --nocapture` (or targeted `cargo test --locked <test_name>`).
-  - Lint & format gate: `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings`.
-  - Local server smoke run: `cargo run --locked -- --address 127.0.0.1 --port 8080`, readiness via `GET http://127.0.0.1:8080/healthz` (proposed in S3) or `/settings`, teardown via `SIGINT`/`SIGTERM` (verify exit within shutdown deadline).
-  - Container smoke check (S7): `docker build -f Dockerfile.alpine -t redlib:test .` and `Dockerfile.ubuntu`, then run container and verify `HEALTHCHECK` reaches `healthy`.
-- **Evidence boundary:** Mock-backed tests verify Redlib's contracts against recorded Reddit/GitHub response shapes; they do not prove live Reddit API behaviour (covered separately by manual/scheduled `#[ignore]` runs).
+- **Test policy:** Follow [the repository testing rules](../../AGENTS.md#testing). `cargo test --locked` and `node --test tests/js/` run the offline suite; use `cargo test --locked <test_name>` for focused Rust checks. The existing loopback tests stay in the offline suite.
+- **Current live-test isolation:** `cargo test-live-reddit` selects the named live profile. Its `live-reddit-tests` Cargo feature is off by default, so broad ignored-test switches do not select the live tests in an ordinary build. Normal server startup still contacts Reddit before binding. Existing subprocess tests avoid that path: version and startup-config tests exit before authentication, and `--healthcheck` runs only a loopback probe.
+- **Lint and format gate:** `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --all -- --check`.
+
+### Follow-up: Offline integration regressions
+
+- **Status:** Planning
+- **Author:** Argi
+- **Created:** 2026-11-29
+- **Delivery:** Follow the [PR split](#pull-request-delivery): #7 coverage belongs with the SFW-only fix if the fixture qualifies; #2 and conditional #13 stay in the remaining audit PR. No new tool requirement or live-service run.
+- **Scope:** Slice 8 (S8) starts with SFW-only route enforcement (#7); Slice 9 (S9) covers OAuth refresh recovery (#2) and, if cheap to reuse the startup fixture, the bind-exit gap (#13). Follow-up milestone identifiers use the same numbering as the original plan.
+
+**Locally implemented, not yet in the PR:** The 19 inherited live Reddit tests are behind the non-default `live-reddit-tests` feature, selected by `cargo test-live-reddit`. Discovery found all 19 with opt-in and none with default features, including `--include-ignored`. The change remains uncommitted; discovery does not show that live tests pass. No new live scenario is planned. Do not execute live tests or collect fresh responses without an explicit request for that live run.
+
+**Fixture acceptance:** Start with existing authorised observations or an authoritative contract for the same endpoint and client path. Use the [SFW task](tasks-slice-2.md) and [OAuth task](tasks-slice-1.md) to find which responses to substantiate, not as proof of the upstream contract. Record the source, date or version, and limitations alongside each fixture. Preserve the method, path, relevant query, response status, headers, body shape and, for stateful cases, response order. Remove real credentials and personal data. A public rendered page can be evidence for what users saw, not for unobserved API headers or JSON. Label injected faults as synthetic. If evidence is insufficient, record the missing contract and defer the case; don't build a substitute response just to make a fix fail.
+
+**Shared test setup:** Reuse the Rust test runner and loopback server patterns. Run the production Redlib router and client with a test-only loopback endpoint for the upstream requests; keep production endpoints and public configuration unchanged. Introduce only the wiring the first evidence-backed case needs. The fake must reject unexpected requests, never forward to any external host, and assert that the required replies were used. Isolate each scenario's config, credentials, caches, and token state. Use an ephemeral listener, bounded readiness and per-test timeout, and clean up servers and subprocesses on failure as well as success. For local acceptance, run both revisions in a sandbox that permits loopback but denies external network access; if unavailable, record that isolation check as unverified. In every environment, a test that can fall back to real Reddit is not offline.
+
+**Regression gate:** Run the same case on `ba116c1` (the pre-audit baseline) and on the fixed revision. Keep test wiring in a separate patch and apply equivalent wiring to both revisions without carrying over the fix. If the patch cannot preserve the behaviour being tested, report that comparison as unverified. Record both revisions and the baseline failure. A passing baseline or an unrelated failure leaves the claim unproven. A passing replay checks Redlib against the recorded contract, not today's Reddit.
+
+If neither slice can substantiate its required replies, the offline follow-up stops at a documented evidence gap. That does not block delivery of the live opt-in and `justfile` removal when separately authorised.
+
+#### Slice 8 (S8): Prove SFW-only enforcement through the HTTP routes
+
+- **Blocked by:** Evidence for the listing response and any metadata response used by the selected route. If this evidence is missing, record the gap; S9 can proceed if its own evidence is ready.
+- **Consumes:** The existing `build_app` route wiring, `client::json`, and the default offline Rust test command.
+- **Produces:** The first useful loopback replay fixture and a focused regression runnable as `cargo test --locked sfw_only_routes_replay`.
+- [ ] **M8.1** ([#7 acceptance criteria](./spec.md#acceptance-criteria)): Over HTTP, an SFW-only instance never returns a marked NSFW item from an affected route even when the visitor's preference allows it. Assert that an allowed item is present so a blank page or upstream error cannot pass. Start with a route whose omission can be reproduced; extend the case to RSS, search, or user pages only when they use a distinct enforcement path with evidence. A matched fixture should fail on the baseline because the protected item's stable identifier is present in a successful response, alongside the allowed item, then pass on the fix.
+
+#### Slice 9 (S9): Prove refresh recovery and close the process-exit gap if practical
+
+- **Blocked by:** Evidence for successful startup and refresh responses on the client path under test, and a way to trigger and observe refresh without elapsed-time sleeps. Reuse S8's replay setup if it landed; otherwise introduce the minimum loopback setup here.
+- **Consumes:** The existing `client::json` request path, `force_refresh_token` lifecycle, and server startup. It does not change the production refresh policy.
+- **Produces:** A focused regression runnable as `cargo test --locked oauth_refresh_recovery_replay`; a process regression runnable as `cargo test --locked occupied_port_exits_nonzero` only if M9.2 is in scope.
+- [ ] **M9.1** ([#2 acceptance criteria](./spec.md#acceptance-criteria)): With a successful startup, inject a labelled, bounded refresh failure after an upstream response that the client recognises as requiring refresh. Synchronise on the fake receiving the refresh request and releasing its scripted replies. If cooldown prevents deterministic recovery, use a test-only clock or delay seam; do not weaken the production cooldown. Assert that the server remains serving and a later request succeeds after the fake resumes issuing valid responses. The baseline must fail because runtime auth failure terminates the process, not because startup or replay failed. Don't assert that Reddit naturally produces the injected failure.
+- [ ] **M9.2** ([#13 acceptance criteria](./spec.md#acceptance-criteria), conditional): If fake startup is already available, reserve a loopback port and assert the binary reaches the bind failure, reports it, and exits non-zero. Expect the baseline to reach the same bind error but exit zero; if it already exits non-zero, record that the regression was not reproduced. The current server-level test doesn't establish the process exit code. Don't change production startup just to make this case possible.
+
+**Acceptance and scope:** Map the [draft spec](./spec.md#acceptance-criteria) to these Rust checks. There is no living feature file or Gherkin runner. Run only the selected cases on both revisions and repeat discovery with `cargo test --locked --lib -- --include-ignored --list` (zero live cases) and `cargo test-live-reddit -- --list` (19 live cases), without executing the live suite. Leave #38 (upstream errors) and #47 (coalescing) deferred unless an identified caller-visible gap survives the existing tests. No additional browser, container, or live tests are part of these slices.
+
+**Review (2026-11-29):** A fresh reader checked the follow-up against the agreed scope and test rules. The plan now names the baseline failure for each case and distinguishes proven upstream behaviour from injected faults.
 
 ## Pull Request Delivery
 
-- **Mode:** Stack (approved 2026-11-28). Every slice stacks linearly on the files it shares so there are no cross-PR merge conflicts in `src/utils.rs`, `src/config.rs`, `src/settings.rs`, `src/subreddit.rs`, `src/main.rs`, or `templates/*.html`.
+**Mode:** Separate security-fix PRs, independently based on `main` by default, plus one PR for the remaining audit work. Draft PR #8 is still the combined source of the changes; it is not the delivery shape to merge. The numbers in the table are audit items, not PR numbers. The seven original slices below describe implementation history, not PR boundaries.
 
-| Layer | Base | Includes | Branch |
-| --- | --- | --- | --- |
-| 1 | `main` | Slice 1 (OAuth lifecycle, client timeouts/redirects, offline test harness) | `fix/oauth-client-reliability` |
-| 2 | `fix/oauth-client-reliability` | Slice 2 (Security hardening: HTML injection, redirects, SFW-only, DoS limits, bind/config) | `fix/security-and-input-hardening` |
-| 3 | `fix/security-and-input-hardening` | Slice 3 (Server performance, compression, panic boundary, observability & healthcheck) | `perf/server-and-observability` |
-| 4 | `perf/server-and-observability` | Slice 4 (Domain, RSS, search, emotes, wiki, config drift & `Preferences` versioning) | `fix/domain-feeds-and-search` |
-| 5 | `fix/domain-feeds-and-search` | Slice 5 (Frontend JS, OpenSearch, a11y, keyboard focus, spoilers & markup) | `fix/frontend-a11y-and-js` |
-| 6 | `fix/frontend-a11y-and-js` | Slice 6 (Theme contrast, typography, responsive layout & UX polish) | `feat/ux-themes-and-typography` |
-| 7 | `feat/ux-themes-and-typography` | Slice 7 (Dockerfiles, CI workflows, dependency pinning & dev ergonomics) | `ci/containers-and-workflows` |
+| Audit item | Review unit | Scope and dependency to check |
+| --- | --- | --- |
+| #4 | Bound resource use | Keep the request-body, decompressed-output and compressor-cache limits with their own tests. Describe the decompression limit as closing a gap in the earlier CVE patch; leave settings export/versioning out. |
+| #3 | Escape raw HTML in posts | Keep the Markdown rendering fix and its regression checks. Leave unrelated template and accessibility changes out. |
+| #5 | Restrict redirects to Redlib | Keep the shared validation, affected callers and fallback escaping together. Leave unrelated settings and link changes out. |
+| #7 | Enforce the instance's SFW-only policy | Keep the affected routes, feed filtering and fail-closed metadata handling together. Include the planned offline HTTP case only if its fixture qualifies; otherwise record the coverage gap. |
+| #6 | Respect the configured listen address | Keep address and address-family handling with its focused tests; leave the unrelated exit-code change (#13) out. |
+| #8 | Fail startup on invalid config | Keep the startup contract, tests and operator-facing note; leave autoplay defaults and other config changes out. |
+| #45 | Bound HTTP header-read time | Keep the server change and existing loopback check; leave shutdown and request logging out. |
+| #53, security portion | Redact auth errors | Keep the redaction and its test without the cookie-header correction or unrelated refresh changes. State the trace-level limitation accurately. |
+| #11 | Prevent stale container publication | Include only the build/artifact handoff and publication checks needed to prove that a failed build cannot publish and a successful build publishes its own binary. If a separate prerequisite is needed, name the dependency rather than claiming this PR is independent. |
+
+Default to one PR per review unit, not one per file or commit. Keep #33 (short-link validation) and the #53 cookie-header correction in the remaining audit PR; neither has a separately established security impact. The Cargo-only live opt-in and OAuth recovery follow-up also stay with the remaining work. Nothing adds a `justfile`.
+
+### Slice 10: Security split milestones
+
+See the [delivery task list](./tasks-slice-10.md) for extraction ownership, test selection and reconciliation.
+
+- [ ] **D1 — Account for the split.** Map each change and its regression tests from PR #8 to exactly one review unit. For shared files or mixed commits, separate by behaviour. Keep each PR on `main` unless it demonstrably needs another change. Prefer extracting the minimum prerequisite with the fix if it belongs to that fix; otherwise name the prerequisite PR, verify it first, and retest the dependent PR on `main` after the prerequisite lands. Follow the maintainers' disclosure process before opening a public PR for an unpublished vulnerability; don't claim a new CVE or published severity without an advisory.
+- [ ] **D2 — Verify each unit against `main`.** Build and run the focused offline checks with no other audit changes applied except any prerequisite recorded in D1. Keep the existing pre-fix failure and post-fix pass evidence, or repeat it if extracting the change alters the test wiring. Inspect each PR diff for unrelated files and verify that the fix still works by itself. For #11, validate provenance and failure behaviour without publishing a real image; record any unavailable workflow-run evidence.
+- [ ] **D3 — Replace the combined delivery without losing changes.** Compare all split diffs and the remaining audit diff with the combined source, recording deliberate exclusions. Remove extracted fixes and duplicate tests from the remaining PR, and link the security PRs so reviewers can track them. Keep PR #8 intact until the replacement diffs are accounted for; don't merge the combined version as well. If the remainder needs an extracted fix, record the merge order rather than copying the fix back.
+
+These are planning milestones only. Do not create branches or PRs, move commits, publish advisories, or run live tests as part of this plan update.
 
 ---
 
@@ -78,7 +125,7 @@ Upstream calls also lack timeouts, redirect-hop caps, clear `403`/`429` error ma
 
 Make OAuth construction fallible (`Oauth::try_new() -> Result<Self, String>`) so only startup exits on unrecoverable auth failure; runtime refreshes keep the existing client, log the error, and the token daemon retries after a delay. Protect `OAUTH_IS_ROLLING_OVER` with an RAII drop guard, spawn `401` refreshes onto Tokio rather than awaiting them inside request futures, replace panicking token-slice and header unwraps, and demote token/UUID logs to `trace!`.
 
-Give `CLIENT` a connect timeout and an idle read timeout (an idle timeout resets after each chunk, so long `/vid`, `/hls` and `/img` streams keep flowing), cap redirect recursion at 5 hops and fail on a missing `Location`, map HTTP `403`/`429` clearly without refreshing the token on non-rate-limited empty bodies, and return `Result` from the GitHub proxy helpers so failures become `502`. Mark live-Reddit tests `#[ignore]` so the default suite runs offline (CI removal of `NEXTEST_RETRIES: 10` follows in S7).
+Give `CLIENT` a connect timeout and an idle read timeout (an idle timeout resets after each chunk, so long `/vid`, `/hls` and `/img` streams keep flowing), cap redirect recursion at 5 hops and fail on a missing `Location`, map HTTP `403`/`429` clearly without refreshing the token on non-rate-limited empty bodies, and return `Result` from the GitHub proxy helpers so failures become `502`. Gate live Reddit tests behind the non-default `live-reddit-tests` feature (CI removal of `NEXTEST_RETRIES: 10` follows in S7).
 
 #### Slice 1 Milestones
 
@@ -86,7 +133,7 @@ Give `CLIENT` a connect timeout and an idle read timeout (an idle timeout resets
 - [x] **M1.2**: Runtime OAuth refresh failure never calls `std::process::exit`; startup failure still exits non-zero (#2).
 - [x] **M1.3**: `CLIENT` enforces a connect timeout and an idle read timeout (media streams keep working), caps redirects at 5 hops, errors on missing `Location`, maps `403`/`429` cleanly, and skips token refresh on empty bodies that are not rate limited (#9, #29, #38).
 - [x] **M1.4**: `/commits.atom` and `/instances.json` return `502` instead of panicking when GitHub fails (#10).
-- [x] **M1.5**: The default `cargo test --locked` run makes no live network calls; existing live-Reddit tests are marked `#[ignore]` and run only with `--ignored` (#36, offline test split).
+- [x] **M1.5**: The default `cargo test --locked` run excludes live Reddit tests. The named `cargo test-live-reddit` profile selects them (#36, test separation).
 - [x] **M1.6** `[Medium]`: Bearer-token prefix and device UUID logging are demoted from `info!` to `trace!` (#53, log part).
 
 <details>
@@ -123,7 +170,7 @@ During planning, a disposable Python BFS model checked the proposed OAuth rollov
 | M1.2 | `authentication_gives_up_with_an_error_after_falling_back_to_web_auth`, `authentication_returns_the_first_success` | `oauth` retry policy, no network | `cargo test --locked --lib oauth::tests::authentication` |
 | M1.3 | `client_times_out_when_upstream_stops_responding` (loopback socket), `redirect_path_*`, `upstream_failure_*` | `client` module, loopback only | `cargo test --locked --lib client::tests` |
 | M1.4 | `unreachable_update_source_becomes_bad_gateway` (closed loopback port), `fetched_text_is_served_with_its_content_type` | `main` binary, loopback only | `cargo test --locked --bin redlib` |
-| M1.5 | Whole default suite passes with live tests ignored | All offline tests | `cargo test --locked` |
+| M1.5 | Default discovery excludes live tests, including broad ignored-test selection; the named live profile discovers them without executing them | Library test discovery | `cargo test --locked --lib -- --include-ignored --list`; `cargo test --locked --lib --features live-reddit-tests live_reddit_ -- --list` |
 | M1.6 | `device_identifiers_are_only_logged_at_trace` (capturing logger) | `oauth` logging | `cargo test --locked --lib oauth::tests::device_identifiers` |
 
 </details>
@@ -460,26 +507,26 @@ Covers **#11, #12, #34 (container/compose healthcheck wiring), #36 (CI retry rem
 
 Every push to `main` runs two redundant musl build workflows (`build-artifacts.yaml` and `main-rust.yml`), uploads to a `draft: true` release, and triggers `main-docker.yml` with no `conclusion == 'success'` guard—meaning failed builds or new commits publish container images tagged `sha-<commit>` and `latest` containing the previous published release binary. Meanwhile, the root `Dockerfile` has no default `TARGET`, uses EOL `alpine:3.19`, pipes an unverified `curl -L` (no `-f`) into `tar` (breaking `compose.dev.yaml` and `heroku.yml`), `Dockerfile.ubuntu` runs a `wget` healthcheck on an image without `wget`, and `compose.yaml` polls `/settings` every 5 minutes without `start_period`.
 
-In CI and local dev, `pull-request.yml` runs with `NEXTEST_RETRIES: 10`, without `--locked`, `rust-cache`, `clippy --all-targets`, or any container/musl smoke build, uses `actions/checkout@v3`, and `Cargo.toml` leaves RC crates (`wreq`, `wreq-util`) caret-unpinned. `.dockerignore` ships `.git` into build contexts, `.devcontainer` runs `cargo build` on every start, `flake.nix` floats `rust-bin.stable.latest` with `doCheck = false`, and there is no `justfile`.
+In CI and local dev, `pull-request.yml` runs with `NEXTEST_RETRIES: 10`, without `--locked`, `rust-cache`, `clippy --all-targets`, or any container/musl smoke build, uses `actions/checkout@v3`, and `Cargo.toml` leaves RC crates (`wreq`, `wreq-util`) caret-unpinned. `.dockerignore` ships `.git` into build contexts, `.devcontainer` runs `cargo build` on every start, `flake.nix` floats `rust-bin.stable.latest` with `doCheck = false`.
 
 #### Solution
 
 Consolidate the duplicate release workflows, gate `main-docker.yml` on `github.event.workflow_run.conclusion == 'success'`, and build release containers from the workflow's own build artifact (with SHA-256 verification) or from source rather than `releases/latest`. Fix `Dockerfile`, `Dockerfile.alpine`, `Dockerfile.ubuntu`, `compose.yaml`, `compose.dev.yaml`, and `heroku.yml` to share a supported pinned Alpine base, build local source in dev/Heroku, and switch container `HEALTHCHECK`s to `redlib --healthcheck` (from S3) with appropriate `start_period` and interval.
 
-Update `pull-request.yml` to drop `NEXTEST_RETRIES: 10`, enforce `--locked`, add `Swatinem/rust-cache`, `clippy --all-targets`, `actions/checkout@v4`, `cargo-audit`/`cargo-deny`, and a PR musl/container smoke build. Pin `wreq` and `wreq-util` with `=` in `Cargo.toml`, add `.git` to `.dockerignore`, stop devcontainer auto-builds, pin `flake.nix` to Rust `1.81` with checks enabled, and add a `justfile` with `fmt`, `clippy`, `test`, and `lint` recipes.
+Update `pull-request.yml` to drop `NEXTEST_RETRIES: 10`, enforce `--locked`, add `Swatinem/rust-cache`, `clippy --all-targets`, `actions/checkout@v4`, `cargo-audit`/`cargo-deny`, and a PR musl/container smoke build. Pin `wreq` and `wreq-util` with `=` in `Cargo.toml`, add `.git` to `.dockerignore` and stop devcontainer auto-builds.
 
 #### Slice 7 Milestones
 
 - [x] **M7.1**: `main-docker.yml` runs only on successful upstream builds and packages the exact commit's verified binary (with SHA-256 check), eliminating duplicate musl release builds (#11, #37).
 - [x] **M7.2**: `compose.yaml`, `compose.dev.yaml`, `heroku.yml`, `Dockerfile`, `Dockerfile.alpine`, and `Dockerfile.ubuntu` all build cleanly on supported base images and use `redlib --healthcheck` with sensible intervals/`start_period` (#12, #34 container wiring).
 - [x] **M7.3**: `pull-request.yml` drops `NEXTEST_RETRIES: 10`, enforces `--locked`, `clippy --all-targets`, `rust-cache`, `checkout@v4`, dependency audit, and a PR container/musl smoke build; RC crates are exact-pinned in `Cargo.toml` (#36 CI part, #37).
-- [x] **M7.4** `[Medium]`: `.dockerignore` excludes `.git`, `.devcontainer/devcontainer.json` omits `postStartCommand` full builds, `flake.nix` pins Rust `1.81` with checks enabled, and `justfile` defines `fmt`, `clippy`, `test`, and `lint` recipes (#55).
+- [x] **M7.4** `[Medium]`: `.dockerignore` excludes `.git`, and `.devcontainer/devcontainer.json` omits `postStartCommand` full builds (#55).
 
 <details>
 <summary>⚙️ <b>Technical details</b></summary>
 
-- **Consumes:** S1 offline test separation (`#[ignore]` live tests); S3 `redlib --healthcheck` CLI flag
-- **Produces:** Updated `.github/workflows/*.yaml`, `Dockerfile`, `Dockerfile.alpine`, `Dockerfile.ubuntu`, `compose.yaml`, `compose.dev.yaml`, `heroku.yml`, `.dockerignore`, `.devcontainer/devcontainer.json`, `flake.nix`, `Cargo.toml`, `justfile`.
+- **Consumes:** S1 offline test separation (the live Reddit suite is opt-in); S3 `redlib --healthcheck` CLI flag
+- **Produces:** Updated `.github/workflows/*.yaml`, `Dockerfile`, `Dockerfile.alpine`, `Dockerfile.ubuntu`, `compose.yaml`, `compose.dev.yaml`, `heroku.yml`, `.dockerignore`, `.devcontainer/devcontainer.json`, and `Cargo.toml`.
 
 #### Acceptance Verification
 
@@ -488,7 +535,7 @@ Update `pull-request.yml` to drop `NEXTEST_RETRIES: 10`, enforce `--locked`, add
 | M7.1 | Workflow YAML lint/inspection confirms `conclusion == 'success'` gate, single musl build path, and checksum-verified artifact handoff | CI workflows | `actionlint` (if installed) + YAML validation |
 | M7.2 | Build `Dockerfile.alpine` and `Dockerfile.ubuntu` locally; run container and verify `HEALTHCHECK` (`redlib --healthcheck`) reaches `healthy`; inspect `compose.yaml`/`compose.dev.yaml`/`heroku.yml` | Docker runtime | `docker build -f Dockerfile.alpine . && docker build -f Dockerfile.ubuntu .` |
 | M7.3 | Verify `pull-request.yml` has no `NEXTEST_RETRIES: 10`, enforces `--locked`, and `Cargo.toml` uses exact `=` pins for RC crates; run local lint + test | Cargo + CI | `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` |
-| M7.4 | Verify `.git` excluded from `.dockerignore`, `flake.nix` pins `1.81` with checks enabled, and `just lint` / `just test` execute cleanly | Repo tooling | `just --list && just lint` |
+| M7.4 | Verify container build context excludes `.git` and the devcontainer does not build on start | Container and devcontainer configuration | Inspect `.dockerignore` and `.devcontainer/devcontainer.json` |
 
 </details>
 
@@ -523,11 +570,12 @@ Update `pull-request.yml` to drop `NEXTEST_RETRIES: 10`, enforce `--locked`, add
 | `static/*.js`, `static/opensearch.xml` | HLS retry cap + backoff, `check_update.js` null guard, `copy.js` HTTP fallback + feedback, dynamic OpenSearch (S5) |
 | `static/style.css`, `static/themes/*.css` | Theme contrast + `color-scheme`, `rem` + `line-height` + `font-display: swap` + monospace + `70ch` measure, focus rings, keyboard spoilers/blur, responsive layout, `prefers-reduced-motion`/`forced-colors`, comment thread hierarchy (S5, S6) |
 | `templates/*.html` | Fix `<head>` `video_quality`, control IDs & `aria-label`s, skip link, `<h1>`, absolute OG URLs, `highlighted.js` placement, conditional `defer` `hls.min.js`, `<div role="group">` comments, gallery counters/alt/caption `<p>`, error/empty/settings UX, valid HTML (S3–S6) |
-| `Dockerfile*`, `compose*.yaml`, `heroku.yml`, `.dockerignore`, `.github/workflows/*.yaml`, `Cargo.toml`, `flake.nix`, `.devcontainer/devcontainer.json`, `app.json`, `.env.example`, `README.md`, `justfile` | Fix container builds & `redlib --healthcheck` wiring, consolidate and gate CI workflows, drop `NEXTEST_RETRIES: 10`, pin RC crates and Nix toolchain, fix config drift, add `justfile` (S4, S7) |
+| `Dockerfile*`, `compose*.yaml`, `heroku.yml`, `.dockerignore`, `.github/workflows/*.yaml`, `Cargo.toml`, `flake.nix`, `.devcontainer/devcontainer.json`, `app.json`, `.env.example`, `README.md` | Fix container builds & `redlib --healthcheck` wiring, consolidate and gate CI workflows, drop `NEXTEST_RETRIES: 10`, pin RC crates and fix config drift (S4, S7) |
 
 ## Notes
 
-- **Intent coverage review (2026-11-28):** A fresh read-only subagent compared `research.md` (#1–#55), `intent.md`, `plan.md`, and `README.md`. All 55 items were covered; the reviewer caught dropped sub-bullets (`#1` slice/header unwraps, `#4` sync timeouts, `#29` streaming media timeout, `#30` `compress_body` cache, `#34` `compose.yaml` healthcheck wiring, `#36` CI retry removal ownership, `#42` empty gallery `<p>` and inline restore errors, `#47` hot-listing display-name fetch, `#51` `forced-colors` + reduced-motion video autoplay, `#55` `justfile` recipe alignment), cross-slice PR base overlaps (S4/S2, S5/S3, S6/S2), and pre-decided open questions. All findings were resolved in this revision by splitting `[Medium]` milestones explicitly, making the PR stack linear across overlapping files, adding missing sub-bullet milestones, and labelling proposed signatures/defaults distinctly from agreed requirements.
+- **Merge scope:** The `justfile` and Nix changes were dropped. Use Cargo and Node directly for local verification.
+- **Original intent coverage review (2026-11-28, before scope cuts):** A fresh read-only subagent compared `research.md` (#1–#55), `intent.md`, `plan.md`, and `README.md`. All 55 items were covered; the reviewer caught dropped sub-bullets (`#1` slice/header unwraps, `#4` sync timeouts, `#29` streaming media timeout, `#30` `compress_body` cache, `#34` `compose.yaml` healthcheck wiring, `#36` CI retry removal ownership, `#42` empty gallery `<p>` and inline restore errors, `#47` hot-listing display-name fetch, `#51` `forced-colors` + reduced-motion video autoplay, `#55` `justfile` recipe alignment), cross-slice PR base overlaps (S4/S2, S5/S3, S6/S2), and pre-decided open questions. All findings were resolved in this revision by splitting `[Medium]` milestones explicitly, making the PR stack linear across overlapping files, adding missing sub-bullet milestones, and labelling proposed signatures/defaults distinctly from agreed requirements.
 - **Trade-offs & exclusions:**
   - *`hyper 0.14` migration:* Upgrading `hyper 0.14` -> `1.x` is a large framework rewrite not requested in `research.md` and is intentionally excluded from this plan.
   - *Workspace location:* Moved from `.plans/` to the skill-prescribed `projects/2026-11-28-redlib-audit-remediation/` on 2026-11-28 at the user's request.
