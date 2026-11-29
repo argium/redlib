@@ -39,7 +39,7 @@ The web backend's request is the same exchange PRAW records for a read-only clie
 
 ## Why no data response was recorded from today
 
-Reddit's edge returns `403` with the page "You've been blocked by network security" to data requests from the development network. That included Redlib's own authenticated request (its token, its browser emulation, `oauth.reddit.com`) as well as plain `curl`, on 2026-11-29. The token exchange above succeeded from the same network in the same minutes. I do not know why the edge blocks this connection, and I have not tried another network. Recording today's data responses needs a network Reddit accepts, and `cargo test-live-reddit` is the profile for live runs.
+Reddit's edge returns `403` with the page "You've been blocked by network security" to data requests from the development network. That included Redlib's own authenticated request (its token, its browser emulation, `oauth.reddit.com`) as well as plain `curl`, on 2026-11-29. The token exchange above succeeded from the same network in the same minutes. I do not know why the edge blocks this connection, and I have not tried another network. Recording today's data responses needs a network Reddit accepts, and `cargo online-tests` is the profile for live runs.
 
 ## Sanitising
 
