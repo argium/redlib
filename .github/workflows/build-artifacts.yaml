@@ -39,6 +39,15 @@ jobs:
       - name: Package release
         run: tar czf redlib-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release/ redlib
 
+      # "Container build" packages this exact artifact for the commit that was built.
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: redlib-${{ matrix.target }}
+          path: redlib-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:

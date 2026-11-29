@@ -23,6 +23,7 @@ use std::{
 	result::Result,
 	str::{from_utf8, Split},
 	string::ToString,
+	time::Duration,
 };
 use time::OffsetDateTime;
 
@@ -175,6 +176,7 @@ pub struct Route<'a> {
 pub struct Server {
 	pub default_headers: HeaderMap,
 	router: Router<fn(Request<Body>) -> BoxResponse>,
+	header_read_timeout: Duration,
 }
 
 #[macro_export]
@@ -293,6 +295,7 @@ impl Server {
 		Self {
 			default_headers: HeaderMap::new(),
 			router: Router::new(),
+			header_read_timeout: Duration::from_secs(30),
 		}
 	}
 
@@ -304,6 +307,7 @@ impl Server {
 	}
 
 	pub fn listen(self, addr: &str) -> Boxed<Result<(), hyper::Error>> {
+		let header_read_timeout = self.header_read_timeout;
 		let make_svc = make_service_fn(move |_conn| {
 			// For correct borrowing, these values need to be borrowed
 			let router = self.router.clone();
@@ -386,7 +390,8 @@ impl Server {
 		let address = &addr.parse().unwrap_or_else(|_| panic!("Cannot parse {addr} as address (example format: 0.0.0.0:8080)"));
 
 		// Bind server to address specified above. Gracefully shut down if CTRL+C is pressed
-		let server = HyperServer::bind(address).serve(make_svc).with_graceful_shutdown(async {
+		let builder = HyperServer::bind(address).http1_header_read_timeout(header_read_timeout);
+		let server = builder.serve(make_svc).with_graceful_shutdown(async {
 			#[cfg(windows)]
 			// Wait for the CTRL+C signal
 			tokio::signal::ctrl_c().await.expect("Failed to install CTRL+C signal handler");
@@ -750,6 +755,26 @@ fn compress_body(compressor: CompressionType, body_bytes: Vec<u8>) -> Result<Vec
 
 #[cfg(test)]
 mod tests {
+	#[tokio::test]
+	async fn http1_header_timeout_closes_slow_clients() {
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+		// Bind and release a port so the server can claim it.
+		let address = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+		let mut server = Server::new();
+		server.header_read_timeout = Duration::from_millis(200);
+		let running = tokio::spawn(server.listen(&address.to_string()));
+
+		// A request line and one header, but never the blank line that ends the headers.
+		let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+		client.write_all(b"GET / HTTP/1.1\r\nHost: example.com\r\n").await.unwrap();
+
+		let mut received = Vec::new();
+		let closed = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut received)).await;
+		running.abort();
+		assert!(closed.is_ok(), "the server kept a connection open that never finished its headers");
+	}
+
 	use super::*;
 	use brotli::Decompressor as BrotliDecompressor;
 	use futures_lite::future::block_on;
