@@ -490,4 +490,4 @@ winget install GoLang.Go
 
 Run the default tests with `cargo test --locked`. They don't contact Reddit or other live services.
 
-The tests that do contact Reddit are a separate profile, `cargo test-live-reddit`. It enables the non-default `online-tests` Cargo feature, so a normal build doesn't compile them and neither `--ignored` nor `--include-ignored` can select them. It isn't part of local or CI verification: run it only when you intend to contact Reddit.
+The tests that do contact Reddit are a separate profile, `cargo online-tests`. It enables the non-default `online-tests` Cargo feature, so a normal build doesn't compile them and neither `--ignored` nor `--include-ignored` can select them. It isn't part of local or CI verification: run it only when you intend to contact Reddit.
