@@ -1,2 +1,2 @@
 [alias]
-test-live-reddit = "test --locked --lib --features online-tests live_reddit_"
+online-tests = "test --locked --lib --features online-tests live_reddit_"
