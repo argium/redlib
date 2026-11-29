@@ -707,17 +707,17 @@ fn get_mime_type(url: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	use super::*;
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_subreddit() {
 		let subreddit = subreddit("rust", false).await;
 		assert!(subreddit.is_ok());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_gated_and_quarantined() {
 		let quarantined = subreddit("edgy", true).await;
