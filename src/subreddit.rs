@@ -736,14 +736,16 @@ mod tests {
 
 	use super::*;
 
+	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_fetching_subreddit() {
+	async fn live_reddit_fetching_subreddit() {
 		let subreddit = subreddit("rust", false).await;
 		assert!(subreddit.is_ok());
 	}
 
+	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn test_gated_and_quarantined() {
+	async fn live_reddit_gated_and_quarantined() {
 		let quarantined = subreddit("edgy", true).await;
 		assert!(quarantined.is_ok());
 		let gated = subreddit("drugs", true).await;
