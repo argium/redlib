@@ -211,7 +211,7 @@ mod tests {
 		assert!(!parse_user_about("someone", &safe, true).unwrap().nsfw);
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_user() {
 		let user = user("spez").await;
