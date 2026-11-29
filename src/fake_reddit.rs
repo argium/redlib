@@ -5,8 +5,8 @@
 //! the test if a request was unexpected or a declared reply was never used, so a test cannot pass
 //! by accident through a request it did not mean to make. It never forwards a request anywhere.
 //!
-//! The replies are shaped by Reddit's published JSON contract (see `tests/fixtures/reddit/README.md`),
-//! not copied from live traffic.
+//! The replies come from recordings of real Reddit API traffic with identifying strings replaced; see
+//! `tests/fixtures/reddit/README.md` for each source and what it does and does not show.
 
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, Method, Request, Response, Server};
@@ -119,10 +119,13 @@ async fn answer(request: Request<Body>, table: Arc<Vec<(&'static str, u16, &'sta
 		Response::builder()
 			.status(reply.0)
 			.header("content-type", "application/json; charset=UTF-8")
-			// Reddit documents these rate limit headers; the value stays well above the refresh threshold.
-			.header("x-ratelimit-remaining", "99.0")
-			.header("x-ratelimit-reset", "300")
-			.header("x-ratelimit-used", "1")
+			// Headers and values as recorded for a 200 from oauth.reddit.com (PRAW cassette
+			// TestSubreddits.test_premium__with_premium, 2020-06-27). Remaining quota is above Redlib's
+			// refresh threshold, so a reply never starts a token refresh.
+			.header("server", "snooserv")
+			.header("x-ratelimit-remaining", "423.0")
+			.header("x-ratelimit-reset", "411")
+			.header("x-ratelimit-used", "177")
 			.body(Body::from(reply.1))
 			.unwrap(),
 	)
