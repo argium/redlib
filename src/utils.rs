@@ -1492,7 +1492,7 @@ mod tests {
 		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	use super::Post;
 	use super::{deflate_compress, deflate_decompress_limited, format_num, format_url, render_bullet_lists, rewrite_emotes, rewrite_urls, url_path_basename, Preferences};
 
@@ -1607,7 +1607,7 @@ mod tests {
 		assert_eq!(rewrite_urls(input), output);
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_subreddit_quarantined() {
 		let subreddit = Post::fetch("/r/drugs", true).await;
@@ -1615,7 +1615,7 @@ mod tests {
 		assert!(!subreddit.unwrap().0.is_empty());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_nsfw_subreddit() {
 		// Gonwild is a place for closed, Euclidean Geometric shapes to exchange their nth terms for karma; showing off their edges in a comfortable environment without pressure.
@@ -1626,7 +1626,7 @@ mod tests {
 		assert!(!subreddit.unwrap().0.is_empty());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_ws() {
 		let subreddit = Post::fetch("/r/popular", false).await;
