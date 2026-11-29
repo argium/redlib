@@ -18,7 +18,7 @@ The committed suite skips live Reddit tests with `#[ignore]`, but broad ignored-
 
 ## Solution
 
-Exclude live cases from default test builds and expose them through `cargo test-live-reddit`. Use local, evidence-backed Reddit replies to check only regressions that need a real HTTP or process boundary.
+Exclude live cases from default test builds and expose them through `cargo online-tests`. Use local, evidence-backed Reddit replies to check only regressions that need a real HTTP or process boundary.
 
 ## User Stories
 

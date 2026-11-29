@@ -30,7 +30,7 @@ The combined draft contains security fixes alongside unrelated audit work. Extra
 
 - **Supports:** D2–D3 and the [spec's live-service isolation rule](./spec.md#acceptance-criteria). Can proceed independently of fixture qualification.
 - Carry the existing alias, non-default feature, gated test definitions, docs and `justfile` deletion into the remainder, not into the security PRs. Keep normal CI on the default selection. Do not add a tooling dependency.
-- **Verify discovery only:** `cargo test --locked --lib -- --list` and `cargo test --locked --lib -- --include-ignored --list` select zero live cases. `cargo test-live-reddit -- --list` selects exactly 19 live cases, once each, and zero offline cases, matching the inherited set recorded in the plan. Inspect the default CI command for absence of the feature and confirm `justfile` is absent from the candidate. Never execute the alias without `-- --list` under this task.
+- **Verify discovery only:** `cargo test --locked --lib -- --list` and `cargo test --locked --lib -- --include-ignored --list` select zero live cases. `cargo online-tests -- --list` selects exactly 19 live cases, once each, and zero offline cases, matching the inherited set recorded in the plan. Inspect the default CI command for absence of the feature and confirm `justfile` is absent from the candidate. Never execute the alias without `-- --list` under this task.
 
 ### Task 10.3: Extract and verify each security review unit
 

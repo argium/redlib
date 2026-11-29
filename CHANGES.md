@@ -10,7 +10,7 @@ Audit remediation for Redlib `0.40.0`: 51 items, grouped by type and ranked by c
 - **synthetic:** tested with made-up input: fixtures, hand-built requests or files, test doubles, or rendered fixture pages. This holds even when the run used the real binary or a real browser.
 - **not verified:** read only, or never run.
 
-**Existing test coverage** lists the automated offline tests that cover each change. Live-service tests are separate (`cargo test-live-reddit`).
+**Existing test coverage** lists the automated offline tests that cover each change. Live-service tests are separate (`cargo online-tests`).
 
 - **unit:** calls a function, renders a template or runs a handler in-process, or runs a script in Node with fakes. No browser runs.
 - **integration:** crosses a real boundary: it spawns the built binary (`tests/`), or talks to the real server or client over a loopback socket. Uses local inputs or fakes; no live services.

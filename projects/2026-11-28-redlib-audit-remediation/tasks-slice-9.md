@@ -45,5 +45,5 @@ The [specification](./spec.md#acceptance-criteria) owns the scenarios. Follow th
 
 - **Supports:** M9.1, conditional M9.2 and the spec's live-service isolation rule. Discovery is independent of fixture availability; apply the replay checks only to cases that proceeded.
 - Record the named Rust checks that ran and their outcomes on both revisions. These are the executable process assertions; there is no living Gherkin feature for this follow-up. Confirm local-only replay, bounded teardown, and no contact during startup or teardown. Record any unavailable external-egress isolation check as unverified.
-- **Verify selection only:** `cargo test --locked --lib -- --list` and `cargo test --locked --lib -- --include-ignored --list` must select no live cases. `cargo test-live-reddit -- --list` must select 19 live cases and no offline cases. Do not run that alias without `-- --list` under this task.
+- **Verify selection only:** `cargo test --locked --lib -- --list` and `cargo test --locked --lib -- --include-ignored --list` must select no live cases. `cargo online-tests -- --list` must select 19 live cases and no offline cases. Do not run that alias without `-- --list` under this task.
 - **Verify scope:** No `justfile` is part of the merge candidate. Keep the Cargo-only opt-in in the remaining audit PR; do not broaden the test execution or add a new live scenario.
