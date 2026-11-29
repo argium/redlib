@@ -45,7 +45,7 @@ These were split out of the combined branch and are not part of this pull reques
 
 | Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
 |---|---|---|---|---|---|---|
-| 1 | 2 | Auth outage during refresh exits the process | High | synthetic | unit | Fake auth backend. |
+| 1 | 2 | Auth outage during refresh exits the process | High | synthetic | unit + integration | A fake Reddit replays recorded and observed token and API responses around an injected outage. The same test exits the process on `main`. |
 | 2 | 12 | Dockerfile, compose and ubuntu healthcheck broken | High | real | none | Real Dockerfiles built in Podman. They failed before the fix and the images reached healthy after. |
 | 3 | 15 | HLS recovery broken (`ErrorType` typo, endless retry) | High | real | unit | The real bundled `hls.js` exposes `ErrorTypes` only. The retry logic was tested with fakes. |
 | 4 | 38 | Misleading Reddit error messages | Medium | real | unit | The real 403 now shows the "blocked" message. |
@@ -98,6 +98,6 @@ These were split out of the combined branch and are not part of this pull reques
 - **Grouping:** #29 and #32 are under Bug fixes, though they could also count as hardening. #49 is under Features because versioning is its main purpose, not the emoji panic fix.
 - **#53:** the log redaction is in a separate pull request. This one keeps the `cookies()` fix. The extra `info` logging of the token prefix and device IDs is unchanged, because admins use it to debug.
 - **Real data:** only #3 and #38 used real Reddit content. #3 is real for the raw HTML passthrough in a real post and synthetic for the redirect payload. The other real items ran real files or artifacts (Dockerfiles, containers, `hls.js`, the stylesheet, the test suite), because the development machine's connection is blocked by Reddit's API.
-- **Fake Reddit:** #16 adds a strict loopback fake of Reddit's OAuth API (`src/fake_reddit.rs`) and the first two integration tests that use it. Its replies are shaped by Reddit's published JSON contract, not captured from live traffic; see `tests/fixtures/reddit/README.md` for the source and limits. A passing test shows how Redlib handles that shape, not that today's Reddit sends it.
+- **Fake Reddit:** #16 adds a strict loopback fake of Reddit's API (`src/fake_reddit.rs`) and the SFW-only integration tests; this pull request adds the OAuth recovery test (#2). Its replies are recordings of real Reddit responses (PRAW's recorded traffic, and Redlib's own token exchange observed live on 2026-11-29) with identifying strings replaced; the one injected outage is marked synthetic. See `tests/fixtures/reddit/README.md` for each source and its limits. A passing test shows how Redlib handles those responses, not that today's Reddit sends them.
 - **Mixed evidence:** where an item has both kinds, the row shows the one that supports its main claim. #24 is synthetic, and its font-loading part is not verified.
 - **Not verified:** #30, #31 and #37 here, and #11 in its own pull request. #37's CI workflow changes never ran on GitHub.

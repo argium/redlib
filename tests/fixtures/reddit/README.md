@@ -1,30 +1,44 @@
 # Reddit response fixtures
 
-These files feed the fake Reddit in `src/fake_reddit.rs`. They are **recordings of real Reddit API responses** with the identifying and content-bearing strings replaced. Everything else (field names, types, flags, counts, timestamps, nesting) is as Reddit sent it.
+These files feed the fake Reddit in `src/fake_reddit.rs`. They are **recordings of real Reddit responses** with the identifying and content-bearing strings replaced. Everything else (field names, types, flags, counts, timestamps, nesting, status and headers) is as Reddit sent it. The one reply that is not a recording is marked **synthetic** below and in the test that uses it.
 
 ## Where each response comes from
 
-The recordings are from [praw-dev/praw](https://github.com/praw-dev/praw) (BSD 2-Clause), `tests/integration/cassettes/`, at commit `2d2320d` (2026-11-26). PRAW is Reddit's most widely used API client library, and its integration tests record real exchanges with `oauth.reddit.com` (request, status, headers and body).
+Two sources: PRAW's recorded API traffic, and Redlib's own token exchange observed live.
+
+**PRAW recordings.** [praw-dev/praw](https://github.com/praw-dev/praw) (BSD 2-Clause), `tests/integration/cassettes/`, at commit `2d2320d` (2026-11-26). PRAW is Reddit's most widely used API client library, and its integration tests record real exchanges with `oauth.reddit.com` (request, status, headers and body).
 
 | Fixture | Recorded response | Recorded | Replaces |
 | --- | --- | --- | --- |
 | `listing_best_two_posts.json` | `GET /best?limit=100&raw_json=1`, status 200, in `TestFront.test_best.json`. Two of the 100 posts: `8h829z` (`over_18: false`) and `8h8pwt` (`over_18: true`). The listing envelope (`kind`, `modhash`, `dist`, `after`, `before`) is as recorded; `dist` is set to 2. | 2018-05-05 | post `title`, `author`, `permalink`, `url`, flair fields |
 | `about_nsfw_community.json` | The `t5` thing `madaidan` with `over18: true`, from `GET /subreddits/premium/?limit=100&raw_json=1` in `TestSubreddits.test_premium__with_premium.json`. | 2020-06-27 | `display_name`, `url`, `title`, description and image fields |
+| `api_401_invalid_token.json` | `GET /api/v1/me?raw_json=1`, status 401 with `www-authenticate: Bearer realm="reddit", error="invalid_token"`, in `TestAuthImplicit.test_implicit__with_invalid_token.json`. | 2016-08-08 | nothing |
 
-The fake also sends the response headers recorded with that 2020 listing: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`.
+The fake sends the response headers recorded with the 2020 listing: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`.
+
+**Observed live through Redlib's own client, 2026-11-29**, from the development network, with a throwaway probe that was not committed. The token values and session headers are replaced.
+
+| Fixture | Observed exchange | Replaces |
+| --- | --- | --- |
+| `auth_mobile_loid_200.json` | `POST /auth/v2/oauth/access-token/loid` (the Android backend, `MobileSpoofAuth`): status 200, `content-type: application/json`, `cache-control: private, max-age=3600`, body keys `access_token`, `expires_in` (86399), `expiry_ts`, `scope`, `token_type` (`bearer`). The response also carried `x-reddit-loid` and `x-reddit-session`. | `access_token` (now `fixture-refreshed-token`), the two session header values |
+| `auth_generic_401.json` | `POST /api/v1/access_token` with the installed-client grant (the web backend, `GenericWebAuth`): status 401, `www-authenticate: Basic realm="reddit"`, body `{"error":401,"message":"Unauthorized"}`. | nothing |
+
+The web backend's request is the same exchange PRAW records for a read-only client (`device_id=...&grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client`, `TestAuthImplicit.test_scopes__read_only.json`, 2016-11-26, which Reddit answered with `200` then). Reddit now answers Redlib's web backend with `401`.
 
 ## What these show, and what they do not
 
 - A real Reddit listing is `{"kind": "Listing", "data": {...}}` whose `children` are `t3` things with a boolean `over_18`. A real community is a `t5` thing with `over18` (no underscore). Redlib reads both spellings, and the tests exercise both.
-- **The listing was recorded for `/best`, and the fake serves it for `/r/all/hot.json`.** Reddit returns the same listing shape for those paths, but the recording is not of that exact request. The route a test serves is the route Redlib asks for.
+- **The listing was recorded for `/best`, and the fake serves it for `/r/all/hot.json`.** Reddit returns the same listing shape for those paths, but the recording is not of that exact request.
 - **The community was recorded inside a listing, and the fake serves it as the reply to `/r/<name>/about.json`.** An `about` reply is the same `{"kind": "t5", "data": {...}}` thing. A real 2023 `about` reply (`TestSubreddit.test_submit_image.json`) has 17 more fields than the listing item (for example `allow_chat_post_creation`, `coins`, `should_archive_posts`). Redlib does not read them.
-- **The recordings are from 2018 and 2020.** Reddit's API may have changed since. A passing test shows how Redlib handles these responses, not that today's Reddit sends exactly this.
-- **Not recorded here:** an NSFW listing from today, or any response from a mobile-spoof client. The cassettes were recorded by PRAW with its own headers, not Redlib's.
+- **The PRAW recordings are from 2016 to 2020.** Reddit's API may have changed since. A passing test shows how Redlib handles these responses, not that today's Reddit sends exactly this.
+- **Synthetic:** the `503` the mobile token endpoint returns during the first refresh in the OAuth recovery test is an injected outage. How Reddit's auth endpoint answers an outage has not been observed, so only the status is meaningful. The test shows Redlib survives such a failure, not that Reddit fails this way.
+- **Not observed:** the mobile exchange's request body and headers are checked by the fake only for their shape (Basic credentials and a JSON body starting with `{"scopes"`), and Redlib addresses the fake by IP, so the `Host` header cannot be checked there.
+- **Not recorded:** a data response (listing or about) from today. See below.
 
-## Why these were not recorded live
+## Why no data response was recorded from today
 
-Reddit's edge returns `403` with the page "You've been blocked by network security" to every data request from the development network, including Redlib's own authenticated requests using its browser emulation. Redlib's token exchange does work from the same network. The block is a property of that network's reputation, not of Redlib. Live recording therefore has to be done from a network Reddit accepts, and `cargo test-live-reddit` is the profile for that.
+Reddit's edge returns `403` with the page "You've been blocked by network security" to data requests from the development network. That included Redlib's own authenticated request (its token, its browser emulation, `oauth.reddit.com`) as well as plain `curl`. The token exchange above works from the same network, so the block is a property of that connection's reputation, not of Redlib's access path. Recording today's data responses has to be done from a network Reddit accepts, and `cargo test-live-reddit` is the profile for live runs.
 
 ## Sanitising
 
-No credentials or personal data are in these files. The recordings were already scrubbed of tokens by PRAW. This repository also replaces the strings listed above, because they carry other people's usernames and post text.
+No credentials or personal data are in these files. PRAW had already replaced tokens in its recordings. This repository also replaces the strings listed above, because they carry other people's usernames and post text, and the live-observed token and session values.

@@ -299,6 +299,12 @@ fn upstream_base() -> &'static str {
 	FAKE_UPSTREAM.get().copied().unwrap_or(REDDIT_URL_BASE)
 }
 
+/// The fake Reddit this process's requests go to, if a test set one.
+#[cfg(test)]
+pub(crate) fn fake_upstream() -> Option<&'static str> {
+	FAKE_UPSTREAM.get().copied()
+}
+
 /// Sends this process's Reddit API requests to `base` (for example `http://127.0.0.1:4000`).
 /// It can be set once per process; offline tests that use it run in their own process.
 #[cfg(test)]

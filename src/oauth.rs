@@ -19,6 +19,24 @@ const AUTH_ENDPOINT: &str = "https://www.reddit.com";
 
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Where token requests go: Reddit, or the loopback fake when a test has set one.
+fn auth_endpoint() -> &'static str {
+	#[cfg(test)]
+	if let Some(base) = crate::client::fake_upstream() {
+		return base;
+	}
+	AUTH_ENDPOINT
+}
+
+/// A wait between authentication attempts. Tests that use the fake do not sit through real delays.
+fn paced(wait: Duration) -> Duration {
+	#[cfg(test)]
+	if crate::client::fake_upstream().is_some() {
+		return Duration::from_millis(1);
+	}
+	wait
+}
+
 // Try the Android backend this many times before falling back to web auth.
 const OAUTH_FALLBACK_AFTER_FAILURES: u32 = 5;
 const OAUTH_MAX_FAILURES: u32 = 10;
@@ -104,7 +122,7 @@ impl Oauth {
 	/// Creates an OAuth client, trying the Android backend first and falling
 	/// back to web authentication. Returns the last error once every attempt fails.
 	pub(crate) async fn try_new() -> Result<Self, String> {
-		let oauth = authenticate_with_fallback(Self::authenticate_once, OAUTH_TIMEOUT).await?;
+		let oauth = authenticate_with_fallback(Self::authenticate_once, paced(OAUTH_TIMEOUT)).await?;
 		info!("[✅] Successfully created OAuth client");
 		Ok(oauth)
 	}
@@ -321,7 +339,7 @@ pub async fn force_refresh_token() -> RefreshOutcome {
 			OAUTH_CLIENT.swap(new_client.into());
 			OAUTH_RATELIMIT_REMAINING.store(99, Ordering::SeqCst);
 		},
-		OAUTH_RETRY_AFTER_FAILED_REFRESH,
+		paced(OAUTH_RETRY_AFTER_FAILED_REFRESH),
 	)
 	.await
 }
@@ -353,7 +371,7 @@ impl MobileSpoofAuth {
 impl OauthBackend for MobileSpoofAuth {
 	async fn authenticate(&mut self) -> Result<OauthResponse, AuthError> {
 		// Construct URL for OAuth token
-		let url = format!("{AUTH_ENDPOINT}/auth/v2/oauth/access-token/loid");
+		let url = format!("{}/auth/v2/oauth/access-token/loid", auth_endpoint());
 		let mut builder = CLIENT.post(&url);
 
 		// Add headers from spoofed client
@@ -459,8 +477,8 @@ impl GenericWebAuth {
 impl OauthBackend for GenericWebAuth {
 	async fn authenticate(&mut self) -> Result<OauthResponse, AuthError> {
 		// Construct URL for OAuth token
-		let url = "https://www.reddit.com/api/v1/access_token";
-		let mut builder = CLIENT.post(url);
+		let url = format!("{}/api/v1/access_token", auth_endpoint());
+		let mut builder = CLIENT.post(&url);
 
 		// Add minimal headers
 		builder = builder.header("Host", "www.reddit.com");

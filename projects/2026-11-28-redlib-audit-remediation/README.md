@@ -15,7 +15,7 @@ Remediation of the 55 confirmed bugs and medium-to-high value improvements in [r
 
 ## Workflow status
 
-The nine security fixes and the live-test opt-in were split out of the combined branch into draft pull requests #9 to #18, each based on `main`. PR #8 is stacked on `audit/security-and-opt-in-base` (which merges those branches) and holds only the remaining work; the extracted fixes keep their own regression tests. The offline integration tests (Slices 8 and 9) have not been implemented, and no qualifying Reddit response evidence has been found yet.
+The nine security fixes and the live-test opt-in were split out of the combined branch into draft pull requests #9 to #18, each based on `main`. PR #8 is stacked on `audit/security-and-opt-in-base` (which merges those branches) and holds only the remaining work; the extracted fixes keep their own regression tests. The offline integration harness (a strict loopback fake of Reddit, replaying recorded responses) and its first tests exist: SFW-only through the HTTP routes (#16) and recovery from a failed OAuth refresh (this PR). The busy-port exit-code test is not built, because a subprocess cannot use a test-only seam without changing production startup.
 
 ## Artifacts
 
