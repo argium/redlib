@@ -68,6 +68,18 @@ pub struct Oauth {
 	pub(crate) backend: OauthBackendImpl,
 }
 
+#[cfg(test)]
+impl Oauth {
+	/// A client with a fixed token, for tests that must not contact Reddit.
+	pub(crate) fn offline_for_tests() -> Self {
+		Self {
+			headers_map: HashMap::from([("Authorization".to_owned(), "Bearer offline-test-token".to_owned())]),
+			expires_in: 3600,
+			backend: OauthBackendImpl::MobileSpoof(MobileSpoofAuth::new()),
+		}
+	}
+}
+
 impl Oauth {
 	/// Create a new OAuth client
 	pub(crate) async fn new() -> Self {
