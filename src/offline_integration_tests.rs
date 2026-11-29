@@ -1,10 +1,10 @@
 //! Offline integration tests for SFW-only mode (#7).
 //!
 //! The real community and RSS handlers are served by the real `Server` over loopback and call Reddit
-//! through Redlib's real HTTP client, which is pointed at a [`FakeReddit`]. The fake's replies follow
-//! Reddit's published JSON contract (`tests/fixtures/reddit/README.md`); they show how Redlib handles
-//! that shape, not that today's Reddit sends it. Each test runs in its own process because the
-//! instance's settings and the client's upstream are process-wide.
+//! through Redlib's real HTTP client, which is pointed at a [`FakeReddit`]. The fake replays recordings
+//! of real Reddit API responses (`tests/fixtures/reddit/README.md`); a passing test shows how Redlib
+//! handles those responses, not that today's Reddit sends them. Each test runs in its own process
+//! because the instance's settings and the client's upstream are process-wide.
 
 use crate::fake_reddit::{FakeReddit, Reply};
 use crate::server::Server;
@@ -15,7 +15,7 @@ use sealed_test::prelude::*;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-const LISTING: &str = include_str!("../tests/fixtures/reddit/listing_all_hot.json");
+const LISTING: &str = include_str!("../tests/fixtures/reddit/listing_best_two_posts.json");
 const NSFW_COMMUNITY: &str = include_str!("../tests/fixtures/reddit/about_nsfw_community.json");
 
 /// Serves the handlers under test with the routes `main.rs` registers for them.
@@ -54,8 +54,26 @@ fn sfw_only_routes_replay_listing_leaves_out_nsfw_posts_even_when_the_visitor_en
 		let (status, body) = get(redlib, "/r/all", "show_nsfw=on").await;
 
 		assert_eq!(status, 200, "{body}");
-		assert!(body.contains("Family friendly fixture post"), "the allowed post must still be listed: {body}");
-		assert!(!body.contains("Adult fixture post"), "an NSFW post reached an SFW-only instance: {body}");
+		assert!(body.contains("Allowed fixture post"), "the allowed post must still be listed: {body}");
+		assert!(!body.contains("Restricted fixture post"), "an NSFW post reached an SFW-only instance: {body}");
+		fake.finish();
+	});
+}
+
+#[sealed_test]
+fn sfw_only_routes_replay_control_an_ordinary_instance_lists_both_posts() {
+	tokio::runtime::Runtime::new().unwrap().block_on(async {
+		let fake = FakeReddit::start(vec![Reply::json("/r/all/hot.json?&raw_json=1", LISTING)]);
+		client::use_fake_upstream(&fake.base_url());
+		let redlib = serve_redlib().await;
+
+		let (status, body) = get(redlib, "/r/all", "show_nsfw=on").await;
+
+		assert_eq!(status, 200, "{body}");
+		assert!(
+			body.contains("Allowed fixture post") && body.contains("Restricted fixture post"),
+			"an ordinary instance lists both posts: {body}"
+		);
 		fake.finish();
 	});
 }
