@@ -2,9 +2,9 @@ pub mod assets;
 pub mod client;
 pub mod config;
 pub mod duplicates;
-pub mod health;
 #[cfg(test)]
 mod fake_reddit;
+pub mod health;
 pub mod instance_info;
 pub mod oauth;
 pub mod oauth_resources;
