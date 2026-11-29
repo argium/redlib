@@ -784,6 +784,144 @@ pub fn filter_posts(posts: &mut Vec<Post>, filters: &HashSet<String>) -> (u64, b
 	}
 }
 
+const SPOILER_OPEN: char = '\u{E000}';
+const SPOILER_CLOSE: char = '\u{E001}';
+
+/// Reddit's `>!spoiler!<` syntax.
+static REGEX_SPOILER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">!(.+?)!<").unwrap());
+
+/// Reddit's `r/subreddit` and `u/user` shorthand, with or without a leading `/`.
+/// The first group keeps the character before the match so `foo/r/bar` and
+/// `bar_r/baz` are not linked.
+static REGEX_SUBREDDIT_OR_USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^\w/])(/?)(r|u)/([A-Za-z0-9_]{2,21})\b").unwrap());
+
+/// Swaps `>!spoiler!<` for [`SPOILER_OPEN`]/[`SPOILER_CLOSE`] outside fenced
+/// code. This runs before markdown parsing because a line that starts with `>`
+/// would otherwise become a block quote.
+fn mark_spoilers(markdown: &str) -> String {
+	let mut open_fence: Option<char> = None;
+	let mut marked = String::with_capacity(markdown.len());
+	for line in markdown.split_inclusive('\n') {
+		let indent_trimmed = line.trim_start_matches(' ');
+		let fence_char = if indent_trimmed.starts_with("```") {
+			Some('`')
+		} else if indent_trimmed.starts_with("~~~") {
+			Some('~')
+		} else {
+			None
+		};
+		let inside_fence = open_fence.is_some();
+		match (fence_char, open_fence) {
+			(Some(found), None) => open_fence = Some(found),
+			(Some(found), Some(open)) if found == open => open_fence = None,
+			_ => {}
+		}
+		if inside_fence || fence_char.is_some() {
+			marked.push_str(line);
+		} else {
+			marked.push_str(&REGEX_SPOILER.replace_all(line, format!("{SPOILER_OPEN}${{1}}{SPOILER_CLOSE}")));
+		}
+	}
+	marked
+}
+
+/// Undoes [`mark_spoilers`] for text that must stay literal (code).
+fn restore_spoiler_markers(text: &str) -> String {
+	text.replace(SPOILER_OPEN, ">!").replace(SPOILER_CLOSE, "!<")
+}
+
+/// Appends `text` as plain text, with `r/name` and `u/name` turned into links
+/// unless the text is already inside a link or image.
+fn push_text_with_autolinks<'a>(text: &str, inside_link: bool, events: &mut Vec<pulldown_cmark::Event<'a>>) {
+	use pulldown_cmark::{CowStr, Event};
+
+	if inside_link {
+		events.push(Event::Text(CowStr::from(text.to_string())));
+		return;
+	}
+	let mut unlinked_start = 0;
+	for link in REGEX_SUBREDDIT_OR_USER.captures_iter(text) {
+		let (whole, prefix, slash, kind, name) = (&link[0], &link[1], &link[2], &link[3], &link[4]);
+		let match_start = link.get(0).map_or(0, |m| m.start());
+		events.push(Event::Text(CowStr::from(format!("{}{prefix}", &text[unlinked_start..match_start]))));
+		events.push(Event::Html(CowStr::from(format!("<a href=\"/{kind}/{name}\">{slash}{kind}/{name}</a>"))));
+		unlinked_start = match_start + whole.len();
+	}
+	events.push(Event::Text(CowStr::from(text[unlinked_start..].to_string())));
+}
+
+/// Turns accumulated text into events: literal inside code blocks, otherwise
+/// spoiler spans and autolinks.
+fn flush_text<'a>(text: &mut String, inside_code_block: bool, inside_link: bool, events: &mut Vec<pulldown_cmark::Event<'a>>) {
+	use pulldown_cmark::{CowStr, Event};
+
+	if text.is_empty() {
+		return;
+	}
+	if inside_code_block {
+		events.push(Event::Text(CowStr::from(restore_spoiler_markers(text))));
+	} else {
+		for piece in text.split_inclusive([SPOILER_OPEN, SPOILER_CLOSE]) {
+			let (plain, marker) = match piece.chars().last() {
+				Some(last @ (SPOILER_OPEN | SPOILER_CLOSE)) => (&piece[..piece.len() - last.len_utf8()], Some(last)),
+				_ => (piece, None),
+			};
+			push_text_with_autolinks(plain, inside_link, events);
+			match marker {
+				Some(SPOILER_OPEN) => events.push(Event::Html(CowStr::Borrowed("<span class=\"md-spoiler-text\">"))),
+				Some(_) => events.push(Event::Html(CowStr::Borrowed("</span>"))),
+				None => {}
+			}
+		}
+	}
+	text.clear();
+}
+
+/// Renders a post body from its markdown source. Used for posts with code
+/// fences, which Reddit's own `selftext_html` does not render.
+///
+/// Raw HTML in the source is shown as text, never emitted: the output goes into
+/// the page unescaped. Reddit-only syntax that `pulldown_cmark` lacks is added
+/// back: `>!spoilers!<` and `r/`/`u/` links. The `md` wrapper matches Reddit's
+/// markup so the stylesheet's `.md` rules apply.
+pub fn render_markdown_body(selftext: &str) -> String {
+	use pulldown_cmark::{Event, Tag, TagEnd};
+
+	let marked = mark_spoilers(&selftext.replace([SPOILER_OPEN, SPOILER_CLOSE], ""));
+	let mut events = Vec::new();
+	let mut pending_text = String::new();
+	let mut inside_code_block = false;
+	let mut link_depth = 0;
+
+	// pulldown_cmark splits text at punctuation, so adjacent text (and raw HTML, treated as text) is
+	// merged before looking for spoilers and autolinks.
+	for event in pulldown_cmark::Parser::new(&marked) {
+		match event {
+			Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => pending_text.push_str(&text),
+			other => {
+				flush_text(&mut pending_text, inside_code_block, link_depth > 0, &mut events);
+				match &other {
+					Event::Start(Tag::CodeBlock(_)) => inside_code_block = true,
+					Event::End(TagEnd::CodeBlock) => inside_code_block = false,
+					Event::Start(Tag::Link { .. } | Tag::Image { .. }) => link_depth += 1,
+					Event::End(TagEnd::Link | TagEnd::Image) => link_depth -= 1,
+					_ => {}
+				}
+				events.push(match other {
+					Event::Code(code) => Event::Code(restore_spoiler_markers(&code).into()),
+					other => other,
+				});
+			}
+		}
+	}
+	flush_text(&mut pending_text, inside_code_block, link_depth > 0, &mut events);
+
+	let mut html = String::from("<div class=\"md\">");
+	pulldown_cmark::html::push_html(&mut html, events.into_iter());
+	html.push_str("</div>");
+	html
+}
+
 /// Creates a [`Post`] from a provided JSON.
 pub async fn parse_post(post: &Value) -> Post {
 	// Grab UTC time as unix timestamp
@@ -811,10 +949,7 @@ pub async fn parse_post(post: &Value) -> Post {
 	} else {
 		let selftext = val(post, "selftext");
 		if selftext.contains("```") {
-			let mut html_output = String::new();
-			let parser = pulldown_cmark::Parser::new(&selftext);
-			pulldown_cmark::html::push_html(&mut html_output, parser);
-			rewrite_urls(&html_output)
+			rewrite_urls(&render_markdown_body(&selftext))
 		} else {
 			rewrite_urls(&val(post, "selftext_html"))
 		}
@@ -1445,6 +1580,47 @@ pub fn to_absolute_url(relative_path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	async fn parsed_body(selftext: &str) -> String {
+		super::parse_post(&serde_json::json!({ "data": { "selftext": selftext, "selftext_html": "<div class=\"md\"><p>reddit html</p></div>" } }))
+			.await
+			.body
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_escapes_raw_html() {
+		let body = parsed_body("```\ncode\n```\n\n<h2>heading</h2>\n\ntext <b>bold</b>").await;
+		assert!(body.contains("&lt;h2&gt;heading&lt;/h2&gt;"), "{body}");
+		assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
+		assert!(body.contains("<pre><code>code\n</code></pre>"), "{body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_keeps_spoilers_and_autolinks() {
+		let body =
+			parsed_body(">!whole line spoiler!<\n\nmid-line >!hidden *bold* text!< and r/rust, /u/spez or u/ab_c.\n\n```\nr/rust >!not a spoiler!<\n```\n\n`u/inline >!code!<`")
+				.await;
+		assert!(body.starts_with("<div class=\"md\">"), "spoiler css needs a .md ancestor: {body}");
+		assert!(body.contains("<span class=\"md-spoiler-text\">whole line spoiler</span>"), "{body}");
+		assert!(body.contains("<span class=\"md-spoiler-text\">hidden <em>bold</em> text</span>"), "{body}");
+		assert!(body.contains("<a href=\"/r/rust\">r/rust</a>"), "{body}");
+		assert!(body.contains("<a href=\"/u/spez\">/u/spez</a>"), "{body}");
+		assert!(body.contains("<a href=\"/u/ab_c\">u/ab_c</a>"), "{body}");
+		assert!(body.contains("<pre><code>r/rust &gt;!not a spoiler!&lt;\n</code></pre>"), "code fences are literal: {body}");
+		assert!(body.contains("<code>u/inline &gt;!code!&lt;</code>"), "inline code is literal: {body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_code_fence_keeps_ordinary_block_quotes() {
+		let body = parsed_body("```\ncode\n```\n\n> quoted text\n").await;
+		assert!(body.contains("<blockquote>"), "{body}");
+		assert!(!body.contains("md-spoiler-text"), "{body}");
+	}
+
+	#[tokio::test]
+	async fn parse_post_without_code_fence_uses_reddit_html() {
+		assert_eq!(parsed_body("plain text").await, "<div class=\"md\"><p>reddit html</p></div>");
+	}
+
 	#[cfg(feature = "online-tests")]
 	use super::Post;
 	use super::{deflate_compress, deflate_decompress, format_num, format_url, render_bullet_lists, rewrite_emotes, rewrite_urls, url_path_basename, Preferences};
