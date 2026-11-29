@@ -1,0 +1,12 @@
+{
+  "kind": "t5",
+  "data": {
+    "display_name": "popular",
+    "title": "Fixture community",
+    "public_description": "Fixture community description",
+    "over18": false,
+    "wiki_enabled": true,
+    "subscribers": 7,
+    "accounts_active": 5
+  }
+}

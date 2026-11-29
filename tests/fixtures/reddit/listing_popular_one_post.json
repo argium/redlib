@@ -1,0 +1,33 @@
+{
+  "kind": "Listing",
+  "data": {
+    "after": "t3_fixture_after",
+    "dist": 1,
+    "modhash": "fixture-modhash",
+    "before": null,
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "id": "fixture_post",
+          "title": "Fixture post & reply",
+          "author": "fixture_author",
+          "subreddit": "popular",
+          "permalink": "/r/popular/comments/fixture_post/fixture_post/",
+          "selftext": "Fixture post body",
+          "selftext_html": "&lt;div class=\"md\"&gt;&lt;p&gt;Fixture post body&lt;/p&gt;&lt;/div&gt;",
+          "over_18": false,
+          "is_self": true,
+          "created_utc": 1776080345.0,
+          "score": 2686,
+          "upvote_ratio": 0.93,
+          "num_comments": 533,
+          "stickied": false,
+          "spoiler": false,
+          "locked": false,
+          "removed_by_category": null
+        }
+      }
+    ]
+  }
+}

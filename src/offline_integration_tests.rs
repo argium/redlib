@@ -21,6 +21,8 @@ use std::time::Duration;
 
 const LISTING: &str = include_str!("../tests/fixtures/reddit/listing_best_two_posts.json");
 const NSFW_COMMUNITY: &str = include_str!("../tests/fixtures/reddit/about_nsfw_community.json");
+const SFW_COMMUNITY: &str = include_str!("../tests/fixtures/reddit/about_sfw_community.json");
+const POPULAR_LISTING: &str = include_str!("../tests/fixtures/reddit/listing_popular_one_post.json");
 
 /// Serves the handlers under test with the routes `main.rs` registers for them. `/settings` is a page
 /// that needs no upstream, which shows the server is still answering.
@@ -96,6 +98,41 @@ fn sfw_only_routes_replay_rss_refuses_an_nsfw_community_without_fetching_its_pos
 
 		assert!(body.contains("RSS is unavailable for NSFW communities"), "{body}");
 		assert!(!fake.was_requested("/r/fixture_sub/hot.json?&raw_json=1"));
+		fake.finish();
+	});
+}
+
+#[sealed_test(env = [("REDLIB_SFW_ONLY", "on"), ("REDLIB_ENABLE_RSS", "on")])]
+fn sfw_only_routes_replay_rss_serves_an_allowed_community() {
+	tokio::runtime::Runtime::new().unwrap().block_on(async {
+		let fake = FakeReddit::start(vec![
+			Reply::json("/r/popular/about.json?raw_json=1", SFW_COMMUNITY).with_headers(&[
+				("content-type", "application/json; charset=UTF-8"),
+				("server", "snooserv"),
+				("cache-control", "private, s-maxage=0, max-age=0, must-revalidate, no-store"),
+				("x-ratelimit-remaining", "989"),
+				("x-ratelimit-reset", "305"),
+				("x-ratelimit-used", "7"),
+			]),
+			Reply::json("/r/popular/hot.json?&raw_json=1", POPULAR_LISTING).with_headers(&[
+				("content-type", "application/json; charset=UTF-8"),
+				("server", "snooserv"),
+				("cache-control", "private, s-maxage=0, max-age=0, must-revalidate, no-store"),
+				("x-ratelimit-remaining", "997.0"),
+				("x-ratelimit-reset", "15"),
+				("x-ratelimit-used", "3"),
+			]),
+		]);
+		client::use_fake_upstream(&fake.base_url());
+		let redlib = serve_redlib().await;
+
+		let (status, body) = get(redlib, "/r/popular.rss", "").await;
+
+		assert_eq!(status, 200, "{body}");
+		let channel = rss::Channel::read_from(body.as_bytes()).expect("the allowed community should return a valid RSS feed");
+		assert_eq!(channel.title(), "Fixture community");
+		assert_eq!(channel.items().len(), 1);
+		assert_eq!(channel.items()[0].title(), Some("Fixture post & reply"));
 		fake.finish();
 	});
 }
