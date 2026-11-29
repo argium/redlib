@@ -44,12 +44,21 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 // stream being cut off, while a dead upstream is still eventually released.
 const MEDIA_READ_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-pub static OAUTH_CLIENT: LazyLock<ArcSwap<Oauth>> = LazyLock::new(|| {
+pub static OAUTH_CLIENT: LazyLock<ArcSwap<Oauth>> = LazyLock::new(initial_oauth_client);
+
+/// Authenticates with Reddit and starts the token refresh daemon.
+fn initial_oauth_client() -> ArcSwap<Oauth> {
+	// An offline test that points the client at a fake Reddit must not authenticate with the real one.
+	#[cfg(test)]
+	if FAKE_UPSTREAM.get().is_some() {
+		return ArcSwap::new(Oauth::offline_for_tests().into());
+	}
+
 	let client = block_on(Oauth::new());
 	client.record_token_expiry();
 	tokio::spawn(token_daemon());
 	ArcSwap::new(client.into())
-});
+}
 
 pub static OAUTH_RATELIMIT_REMAINING: AtomicU16 = AtomicU16::new(99);
 
@@ -275,10 +284,34 @@ pub async fn proxy(req: HyperRequest<Body>, format: &str) -> Result<HyperRespons
 	})
 }
 
+/// Where Reddit API requests go. Tests can point this at a loopback fake with
+/// [`use_fake_upstream`]; production always uses Reddit.
+#[cfg(not(test))]
+fn upstream_base() -> &'static str {
+	REDDIT_URL_BASE
+}
+
+#[cfg(test)]
+static FAKE_UPSTREAM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+fn upstream_base() -> &'static str {
+	FAKE_UPSTREAM.get().copied().unwrap_or(REDDIT_URL_BASE)
+}
+
+/// Sends this process's Reddit API requests to `base` (for example `http://127.0.0.1:4000`).
+/// It can be set once per process; offline tests that use it run in their own process.
+#[cfg(test)]
+pub(crate) fn use_fake_upstream(base: &str) {
+	FAKE_UPSTREAM
+		.set(Box::leak(base.to_string().into_boxed_str()))
+		.expect("the fake upstream is set once per process");
+}
+
 /// Makes a GET request to Reddit at `path`. By default, this will honor HTTP
 /// 3xx codes Reddit returns and will automatically redirect.
 fn reddit_get(path: String, quarantine: bool) -> Boxed<Result<WreqResponse, String>> {
-	request(&Method::GET, path, true, quarantine, REDDIT_URL_BASE, REDDIT_URL_BASE_HOST)
+	request(&Method::GET, path, true, quarantine, upstream_base(), REDDIT_URL_BASE_HOST)
 }
 
 /// Makes a HEAD request to Reddit at `path, using the short URL base. This will not follow redirects.
