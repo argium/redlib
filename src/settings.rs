@@ -360,4 +360,19 @@ mod tests {
 		let response = encoded_restore(encoded_prefs_request(&encoded)).await.unwrap();
 		assert!(response.headers()["Location"].to_str().unwrap().starts_with("/settings/restore/?"));
 	}
+
+	#[tokio::test]
+	async fn redirect_safety_settings_update() {
+		for target in ["//example.invalid", "/%5Cexample.invalid", "https://example.invalid"] {
+			let req = Request::get(format!("/settings/update?redirect={target}&theme=dark")).body(Body::empty()).unwrap();
+			let location = update(req).await.unwrap().headers()["Location"].to_str().unwrap().to_string();
+			// Only a same-site path may be followed; `https://example.invalid` becomes the harmless path `/https://example.invalid`.
+			assert!(
+				location.starts_with('/') && !location.starts_with("//") && !location.starts_with("/\\"),
+				"{target} redirected to {location}"
+			);
+		}
+		let req = Request::get("/settings/update?redirect=//example.invalid").body(Body::empty()).unwrap();
+		assert_eq!(update(req).await.unwrap().headers()["Location"], "/");
+	}
 }
