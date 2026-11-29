@@ -113,14 +113,7 @@ impl Oauth {
 					return oauth;
 				}
 				Ok(Err(e)) => {
-					error!(
-						"[⛔] Failed to create OAuth client: {}. Retrying in 5 seconds...",
-						match e {
-							AuthError::Wreq(error) => error.to_string(),
-							AuthError::SerdeDeserialize(error) => error.to_string(),
-							AuthError::Field((value, error)) => format!("{error}\n{value}"),
-						}
-					);
+					error!("[⛔] Failed to create OAuth client: {}. Retrying in 5 seconds...", describe_auth_error(e));
 				}
 				Err(_) => {
 					error!("[⛔] Failed to create OAuth client before timeout. Retrying in 5 seconds...");
@@ -173,6 +166,18 @@ enum AuthError {
 	Wreq(wreq::Error),
 	SerdeDeserialize(serde_json::Error),
 	Field((serde_json::Value, &'static str)),
+}
+
+/// Keeps the raw auth response, which may contain a token, out of normal logs.
+fn describe_auth_error(error: AuthError) -> String {
+	match error {
+		AuthError::Wreq(error) => error.to_string(),
+		AuthError::SerdeDeserialize(error) => error.to_string(),
+		AuthError::Field((value, error)) => {
+			trace!("Unexpected OAuth response: {value}");
+			format!("unexpected OAuth response: missing or invalid {error}")
+		}
+	}
 }
 
 impl From<wreq::Error> for AuthError {
@@ -502,6 +507,14 @@ fn choose<T: Copy>(list: &[T]) -> T {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn auth_errors_never_include_the_access_token() {
+		let response = serde_json::json!({"access_token": "secret-token-value"});
+		let message = describe_auth_error(AuthError::Field((response, "expires_in: as_u64")));
+		assert!(message.contains("expires_in"), "{message}");
+		assert!(!message.contains("secret-token-value"), "{message}");
+	}
 
 	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
