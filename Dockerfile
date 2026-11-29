@@ -2,10 +2,9 @@ FROM alpine:3.19
 
 ARG TARGET
 
-RUN apk add --no-cache curl
-
-RUN curl -L "https://github.com/redlib-org/redlib/releases/latest/download/redlib-${TARGET}.tar.gz" | \
-    tar xz -C /usr/local/bin/
+# The binary comes from the "Release Build" artifact for the commit being packaged (see
+# main-docker.yml), not from the latest published release. ADD unpacks a local tar.gz.
+ADD dist/redlib-${TARGET}.tar.gz /usr/local/bin/
 
 RUN adduser --home /nonexistent --no-create-home --disabled-password redlib
 USER redlib
