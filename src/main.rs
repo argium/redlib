@@ -244,6 +244,50 @@ mod tests {
 		let error = listener_for(&["--port", "8080", "-4", "-6"]).unwrap_err();
 		assert!(error.contains("cannot be used together"), "{error}");
 	}
+	#[sealed_test(env = [("IPV4_ONLY", "true")])]
+	fn startup_config_and_bind_true_env_enables_ipv4_only() {
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "0.0.0.0:8080".parse().unwrap());
+	}
+
+	#[sealed_test(env = [("IPV4_ONLY", ""), ("IPV6_ONLY", "")])]
+	fn startup_config_and_bind_empty_env_value_counts_as_unset() {
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "[::]:8080".parse().unwrap());
+	}
+
+	#[sealed_test(env = [("IPV6_ONLY", "maybe")])]
+	fn startup_config_and_bind_invalid_env_value_is_rejected() {
+		assert!(listener_for(&["--port", "8080"]).is_err());
+	}
+
+	#[test]
+	fn startup_config_and_bind_family_flags_pick_the_wildcard_address() {
+		assert_eq!(listener_for(&["--port", "8080", "-4"]).unwrap(), "0.0.0.0:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-6"]).unwrap(), "[::]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-6", "-a", "[::1]"]).unwrap(), "[::1]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-a", "::1"]).unwrap(), "[::1]:8080".parse().unwrap());
+	}
+
+	#[sealed_test(env = [("IPV4_ONLY", "on"), ("IPV6_ONLY", "on")])]
+	fn startup_config_and_bind_conflicting_env_flags_are_errors() {
+		assert!(listener_for(&["--port", "8080"]).unwrap_err().contains("cannot be used together"));
+	}
+
+	#[test]
+	fn startup_config_and_bind_accepts_scoped_ipv6_and_rejects_unmatched_brackets() {
+		let scoped = resolve_listener(Some("[fe80::1%3]"), "8080", false, false).unwrap();
+		assert_eq!(scoped.to_string(), "[fe80::1%3]:8080");
+		assert_eq!(resolve_listener(Some("fe80::1%3"), "8080", false, true).unwrap().to_string(), "[fe80::1%3]:8080");
+		assert!(resolve_listener(Some("[fe80::1%3]"), "8080", true, false).is_err());
+		assert!(resolve_listener(Some("[::1"), "8080", false, false).is_err());
+		assert!(resolve_listener(Some("::1]"), "8080", false, false).is_err());
+	}
+
+	#[test]
+	fn startup_config_and_bind_invalid_address_or_port_is_an_error_not_a_panic() {
+		assert!(listener_for(&["-a", "not-an-address"]).unwrap_err().contains("not-an-address"));
+		assert!(listener_for(&["-p", "http"]).unwrap_err().contains("http"));
+		assert!(listener_for(&["-p", "70000"]).is_err());
+	}
 }
 
 #[tokio::main]
