@@ -25,7 +25,7 @@ These were split out of the combined branch and are not part of this pull reques
 | Rank | # | Issue | Criticality | Verified | Existing test coverage | Pull request |
 |---|---|---|---|---|---|---|
 | 1 | 3 | HTML injection in code-fence posts | High | real | unit | #12 |
-| 2 | 7 | SFW-only mode bypass | High | synthetic | unit | #16 |
+| 2 | 7 | SFW-only mode bypass | High | synthetic | unit + integration | #16 |
 | 3 | 5 | Open redirects | High | synthetic | unit | #14 |
 | 4 | 4 | Memory exhaustion (cache, POST size, deflate bomb) | Medium | synthetic | unit | #13 |
 | 5 | 6 | `IPV4_ONLY=false` overrides `--address` | Medium | synthetic | unit | #15 |
@@ -98,5 +98,6 @@ These were split out of the combined branch and are not part of this pull reques
 - **Grouping:** #29 and #32 are under Bug fixes, though they could also count as hardening. #49 is under Features because versioning is its main purpose, not the emoji panic fix.
 - **#53:** the log redaction is in a separate pull request. This one keeps the `cookies()` fix. The extra `info` logging of the token prefix and device IDs is unchanged, because admins use it to debug.
 - **Real data:** only #3 and #38 used real Reddit content. #3 is real for the raw HTML passthrough in a real post and synthetic for the redirect payload. The other real items ran real files or artifacts (Dockerfiles, containers, `hls.js`, the stylesheet, the test suite), because the development machine's connection is blocked by Reddit's API.
+- **Fake Reddit:** #16 adds a strict loopback fake of Reddit's OAuth API (`src/fake_reddit.rs`) and the first two integration tests that use it. Its replies are shaped by Reddit's published JSON contract, not captured from live traffic; see `tests/fixtures/reddit/README.md` for the source and limits. A passing test shows how Redlib handles that shape, not that today's Reddit sends it.
 - **Mixed evidence:** where an item has both kinds, the row shows the one that supports its main claim. #24 is synthetic, and its font-loading part is not verified.
 - **Not verified:** #30, #31 and #37 here, and #11 in its own pull request. #37's CI workflow changes never ran on GitHub.
