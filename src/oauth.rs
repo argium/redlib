@@ -575,7 +575,7 @@ mod tests {
 
 	#[test]
 	fn auth_errors_never_include_the_access_token() {
-		let response = serde_json::json!({ "access_token": "secret-token-value", "expires_in": "soon" });
+		let response = serde_json::json!({"access_token": "secret-token-value"});
 		let message = describe_auth_error(AuthError::Field((response, "expires_in: as_u64")));
 		assert!(message.contains("expires_in"), "{message}");
 		assert!(!message.contains("secret-token-value"), "{message}");

@@ -961,16 +961,16 @@ mod tests {
 	#[test]
 	fn redirect_safety_subscription_target() {
 		let followed = |query: &str| redirect(&subscription_redirect_path(query, "rust")).headers()["Location"].to_str().unwrap().to_string();
-		// `redirect=/evil.com` is formatted as `//evil.com`, which browsers treat as another host.
-		assert_eq!(followed("redirect=/evil.com"), "/");
-		assert_eq!(followed("redirect=//evil.com"), "/");
+		// `redirect=/example.invalid` is formatted as `//example.invalid`, which browsers treat as another host.
+		assert_eq!(followed("redirect=/example.invalid"), "/");
+		assert_eq!(followed("redirect=//example.invalid"), "/");
 		assert_eq!(followed("redirect=r/rust%3Fsort%3Dnew"), "/r/rust?sort=new");
 		assert_eq!(followed(""), "/r/rust");
 	}
 
 	#[tokio::test]
 	async fn redirect_safety_quarantine_exception() {
-		let mut req = Request::post("/r/edgy?redir=https://evil.com").body(Body::empty()).unwrap();
+		let mut req = Request::post("/r/edgy?redir=https://example.invalid").body(Body::empty()).unwrap();
 		let mut params = Params::new();
 		params.insert("sub".to_string(), "edgy".to_string());
 		req.set_params(params);

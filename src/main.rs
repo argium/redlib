@@ -617,57 +617,48 @@ mod tests {
 		listener_address(&matches)
 	}
 
-	#[test]
 	#[sealed_test(env = [("IPV4_ONLY", "false")])]
 	fn startup_config_and_bind_false_env_does_not_enable_ipv4_only() {
-		assert_eq!(listener_for(&[]).unwrap(), "[::]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "[::]:8080".parse().unwrap());
 	}
 
-	#[test]
 	#[sealed_test(env = [("IPV4_ONLY", "true")])]
 	fn startup_config_and_bind_true_env_enables_ipv4_only() {
-		assert_eq!(listener_for(&[]).unwrap(), "0.0.0.0:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "0.0.0.0:8080".parse().unwrap());
 	}
 
-	#[test]
 	#[sealed_test(env = [("IPV4_ONLY", ""), ("IPV6_ONLY", "")])]
 	fn startup_config_and_bind_empty_env_value_counts_as_unset() {
-		assert_eq!(listener_for(&[]).unwrap(), "[::]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080"]).unwrap(), "[::]:8080".parse().unwrap());
 	}
 
-	#[test]
 	#[sealed_test(env = [("IPV6_ONLY", "maybe")])]
 	fn startup_config_and_bind_invalid_env_value_is_rejected() {
-		assert!(listener_for(&[]).is_err());
+		assert!(listener_for(&["--port", "8080"]).is_err());
 	}
 
 	#[test]
-	#[sealed_test(env = [("IPV4_ONLY", "1")])]
 	fn startup_config_and_bind_explicit_address_is_kept_with_family_flag() {
-		assert_eq!(listener_for(&["-a", "127.0.0.1"]).unwrap(), "127.0.0.1:8080".parse().unwrap());
-		assert_eq!(listener_for(&["-4", "-a", "192.168.1.5", "-p", "9000"]).unwrap(), "192.168.1.5:9000".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-4", "-a", "127.0.0.1"]).unwrap(), "127.0.0.1:8080".parse().unwrap());
 	}
 
 	#[test]
 	fn startup_config_and_bind_family_flags_pick_the_wildcard_address() {
-		assert_eq!(listener_for(&[]).unwrap(), "[::]:8080".parse().unwrap());
-		assert_eq!(listener_for(&["-4"]).unwrap(), "0.0.0.0:8080".parse().unwrap());
-		assert_eq!(listener_for(&["-6"]).unwrap(), "[::]:8080".parse().unwrap());
-		assert_eq!(listener_for(&["-6", "-a", "[::1]"]).unwrap(), "[::1]:8080".parse().unwrap());
-		assert_eq!(listener_for(&["-a", "::1"]).unwrap(), "[::1]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-4"]).unwrap(), "0.0.0.0:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-6"]).unwrap(), "[::]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-6", "-a", "[::1]"]).unwrap(), "[::1]:8080".parse().unwrap());
+		assert_eq!(listener_for(&["--port", "8080", "-a", "::1"]).unwrap(), "[::1]:8080".parse().unwrap());
 	}
 
 	#[test]
 	fn startup_config_and_bind_conflicting_flags_are_errors() {
-		assert!(listener_for(&["-4", "-6"]).is_err());
-		assert!(listener_for(&["-4", "-a", "::1"]).is_err());
-		assert!(listener_for(&["-6", "-a", "127.0.0.1"]).is_err());
+		let error = listener_for(&["--port", "8080", "-4", "-6"]).unwrap_err();
+		assert!(error.contains("cannot be used together"), "{error}");
 	}
 
-	#[test]
 	#[sealed_test(env = [("IPV4_ONLY", "on"), ("IPV6_ONLY", "on")])]
 	fn startup_config_and_bind_conflicting_env_flags_are_errors() {
-		assert!(listener_for(&[]).unwrap_err().contains("cannot be used together"));
+		assert!(listener_for(&["--port", "8080"]).unwrap_err().contains("cannot be used together"));
 	}
 
 	#[test]

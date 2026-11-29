@@ -1,6 +1,6 @@
 # Changes
 
-Audit remediation for Redlib `0.40.0`: 51 items, grouped by type and ranked by criticality within each group. Numbers are the audit item numbers in [`projects/2026-11-28-redlib-audit-remediation/research.md`](projects/2026-11-28-redlib-audit-remediation/research.md).
+Audit remediation for Redlib `0.40.0`: 51 items, grouped by type and ranked by criticality within each group. Ten were split into separate pull requests, listed first; the remaining tables are this pull request. Numbers are the audit item numbers in [`projects/2026-11-28-redlib-audit-remediation/research.md`](projects/2026-11-28-redlib-audit-remediation/research.md).
 
 **Criticality** is a judgement of impact times likelihood: **High** means real impact that is easy or common to hit, **Medium** means real but conditional or contained, **Low** means rare, cosmetic or hardening only.
 
@@ -18,22 +18,30 @@ Audit remediation for Redlib `0.40.0`: 51 items, grouped by type and ranked by c
 
 Items #1, #9, #14 and #39 were dropped as speculative and are not listed.
 
-## Security (10)
+## Delivered in separate pull requests (10)
+
+These were split out of the combined branch and are not part of this pull request. Each is based on `main`.
+
+| Rank | # | Issue | Criticality | Verified | Existing test coverage | Pull request |
+|---|---|---|---|---|---|---|
+| 1 | 3 | HTML injection in code-fence posts | High | real | unit | #12 |
+| 2 | 7 | SFW-only mode bypass | High | synthetic | unit | #16 |
+| 3 | 5 | Open redirects | High | synthetic | unit | #14 |
+| 4 | 4 | Memory exhaustion (cache, POST size, deflate bomb) | Medium | synthetic | unit | #13 |
+| 5 | 6 | `IPV4_ONLY=false` overrides `--address` | Medium | synthetic | unit | #15 |
+| 6 | 8 | Invalid `redlib.toml` silently ignored | Medium | synthetic | unit + integration | #17 |
+| 7 | 11 | Container workflow publishes after build failure | Medium | not verified | none | #18 |
+| 8 | 45 | No HTTP header-read timeout | Low | synthetic | integration | #11 |
+| 9 | 53 | Auth error log can include the access token | Low | synthetic | unit | #10 |
+| 10 | 36 | Live Reddit tests need an explicit opt-in | Medium | real | none | #9 |
+
+## Security (1)
 
 | Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
 |---|---|---|---|---|---|---|
-| 1 | 3 | HTML injection in code-fence posts | High | real | unit | A real post on an unpatched instance renders raw `<h2>`/`<hr>`. The redirect payload is only on test pages. |
-| 2 | 7 | SFW-only mode bypass | High | synthetic | unit | Red tests. The handler wiring is read only. |
-| 3 | 5 | Open redirects | High | synthetic | unit | Red tests. |
-| 4 | 4 | Memory exhaustion (cache, POST size, deflate bomb) | Medium | synthetic | unit | Red tests, including a deflate bomb. |
-| 5 | 6 | `IPV4_ONLY=false` overrides `--address` | Medium | synthetic | unit | Red tests. |
-| 6 | 8 | Invalid `redlib.toml` silently ignored | Medium | synthetic | unit + integration | The built binary exits 1 on a bad file. |
-| 7 | 11 | Container workflow publishes after build failure | Medium | not verified | none | The workflow has never run on GitHub. |
-| 8 | 33 | Short-link IDs not validated | Low | synthetic | unit | Red test. |
-| 9 | 45 | No HTTP header-read timeout | Low | synthetic | integration | Loopback slow-header test. |
-| 10 | 53 | Auth error log can include the access token; `cookies()` reads the wrong header | Low | synthetic | unit | Redaction test and `cookies()` test. |
+| 1 | 33 | Short-link IDs not validated | Low | synthetic | unit | Red test. |
 
-## Bug fixes (27)
+## Bug fixes (28)
 
 | Rank | # | Issue | Criticality | Verified | Existing test coverage | Why |
 |---|---|---|---|---|---|---|
@@ -64,6 +72,7 @@ Items #1, #9, #14 and #39 were dropped as speculative and are not listed.
 | 25 | 19 | `rewrite_emotes` mispairs emotes | Low | synthetic | unit | Hand-written fixture only. |
 | 26 | 46 | Missing `Vary: Accept-Encoding` | Low | synthetic | unit + integration (static assets) | Header test. |
 | 27 | 32 | No panic boundary | Low | synthetic | integration | Panicking test route. |
+| 28 | 53 | `ResponseExt::cookies()` reads the wrong header | Low | synthetic | unit | `cookies()` test. Nothing calls it today. |
 
 ## Features and improvements (14)
 
@@ -71,7 +80,7 @@ Items #1, #9, #14 and #39 were dropped as speculative and are not listed.
 |---|---|---|---|---|---|---|
 | 1 | 34 | Request logs, `/healthz`, `--healthcheck` | Medium | real | unit + integration | The real binary served `/healthz`, and Podman containers reached healthy using a real Reddit OAuth token. |
 | 2 | 37 | CI coverage, single release build, dependency pins | Medium | not verified | none | Static checks only (`actionlint`, Rust 1.89 check, lockfile unchanged). The workflows never ran. |
-| 3 | 36 | Separate live-Reddit tests, drop 10 retries | Medium | real | none | The named live profile is discoverable only with the non-default feature; the live tests were not run for this change. |
+| 3 | 36 | Drop the 10 CI retries and add offline tests | Medium | real | none | The suite runs offline. The live-test opt-in is in a separate pull request. |
 | 4 | 42 | Error, empty, gallery and copy feedback | Medium | synthetic | unit | Render tests and JS tests. |
 | 5 | 41 | Mobile layout, touch targets, wide-mode width | Medium | synthetic | none | Chromium at several widths. |
 | 6 | 35 | JS caching, `hls.min.js` only when needed | Medium | synthetic | unit + integration | Route and header tests. |
@@ -86,8 +95,8 @@ Items #1, #9, #14 and #39 were dropped as speculative and are not listed.
 
 ## Notes
 
-- **Grouping:** #8 and #11 are under Security because they fail open on a security setting or weaken the supply chain. #29 and #32 are under Bug fixes, though they could also count as hardening. #49 is under Features because versioning is its main purpose, not the emoji panic fix.
-- **#53:** it keeps only the auth-error redaction and the `cookies()` fix. The extra `info` logging of the token prefix and device IDs is unchanged, because admins use it to debug.
+- **Grouping:** #29 and #32 are under Bug fixes, though they could also count as hardening. #49 is under Features because versioning is its main purpose, not the emoji panic fix.
+- **#53:** the log redaction is in a separate pull request. This one keeps the `cookies()` fix. The extra `info` logging of the token prefix and device IDs is unchanged, because admins use it to debug.
 - **Real data:** only #3 and #38 used real Reddit content. #3 is real for the raw HTML passthrough in a real post and synthetic for the redirect payload. The other real items ran real files or artifacts (Dockerfiles, containers, `hls.js`, the stylesheet, the test suite), because the development machine's connection is blocked by Reddit's API.
 - **Mixed evidence:** where an item has both kinds, the row shows the one that supports its main claim. #24 is synthetic, and its font-loading part is not verified.
-- **Not verified:** #11, #30, #31 and #37. #37's CI workflow changes never ran on GitHub.
+- **Not verified:** #30, #31 and #37 here, and #11 in its own pull request. #37's CI workflow changes never ran on GitHub.

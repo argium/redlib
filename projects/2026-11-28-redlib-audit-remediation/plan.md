@@ -81,7 +81,7 @@ If neither slice can substantiate its required replies, the offline follow-up st
 
 ## Pull Request Delivery
 
-**Mode:** Separate security-fix PRs, independently based on `main` by default, plus one PR for the remaining audit work. Draft PR #8 is still the combined source of the changes; it is not the delivery shape to merge. The numbers in the table are audit items, not PR numbers. The seven original slices below describe implementation history, not PR boundaries.
+**Mode:** Separate security-fix PRs, independently based on `main` by default, plus one PR for the remaining audit work. Draft PR #8 is still the combined source of the changes; it is not the delivery shape to merge. The numbers in the table are audit items, not PR numbers. The seven original slices below describe implementation history, not PR boundaries. **Status:** executed as draft PRs #9 to #18 on `argium/redlib`, with #8 stacked on `audit/security-and-opt-in-base`.
 
 | Audit item | Review unit | Scope and dependency to check |
 | --- | --- | --- |

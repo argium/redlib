@@ -1916,14 +1916,14 @@ mod tests {
 	#[test]
 	fn redirect_safety_rejects_offsite_targets() {
 		for target in [
-			"//evil.com",
-			"/\\evil.com",
-			"https://evil.com",
-			"evil.com",
+			"//example.invalid",
+			"/\\example.invalid",
+			"https://example.invalid",
+			"example.invalid",
 			"/ok\r\nSet-Cookie: x=1",
 			"",
-			"///evil.com",
-			"/\t/evil.com",
+			"///example.invalid",
+			"/\t/example.invalid",
 		] {
 			let response = redirect(target);
 			assert_eq!(response.headers()["Location"], "/", "{target:?} must not be followed");
@@ -1934,10 +1934,13 @@ mod tests {
 
 	#[tokio::test]
 	async fn redirect_safety_escapes_fallback_body() {
-		let response = redirect("/\"><script>alert(1)</script>");
+		let response = redirect("/\"><b>literal</b>");
 		let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
 		let body = std::str::from_utf8(&body).unwrap();
-		assert_eq!(body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;script&gt;alert&#x28;1&#x29;&lt;&#x2F;script&gt;\">&#x2F;&quot;&gt;&lt;script&gt;alert&#x28;1&#x29;&lt;&#x2F;script&gt;</a>...", "fallback body must escape the attribute");
+		assert_eq!(
+			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
+			"fallback body must escape the attribute"
+		);
 	}
 
 	#[tokio::test]
@@ -1968,13 +1971,10 @@ mod tests {
 
 	#[tokio::test]
 	async fn parse_post_code_fence_escapes_raw_html() {
-		let body =
-			parsed_body("```\ncode\n```\n\n<meta http-equiv=\"refresh\" content=\"0;url=//evil.com\">\n\ntext <style>body{display:none}</style> <b onclick=x>bold</b>").await;
-		assert!(!body.contains("<meta"), "raw meta tag survived: {body}");
-		assert!(!body.contains("<style"), "raw style tag survived: {body}");
-		assert!(!body.contains("<b onclick"), "raw inline tag survived: {body}");
-		assert!(body.contains("&lt;meta http-equiv"), "html should be shown as text: {body}");
-		assert!(body.contains("<pre><code>code\n</code></pre>"), "the code block itself must still render: {body}");
+		let body = parsed_body("```\ncode\n```\n\n<h2>heading</h2>\n\ntext <b>bold</b>").await;
+		assert!(body.contains("&lt;h2&gt;heading&lt;/h2&gt;"), "{body}");
+		assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
+		assert!(body.contains("<pre><code>code\n</code></pre>"), "{body}");
 	}
 
 	#[tokio::test]

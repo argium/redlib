@@ -15,7 +15,7 @@ Remediation of the 55 confirmed bugs and medium-to-high value improvements in [r
 
 ## Workflow status
 
-Combined PR #8 (open, not draft) holds the original seven slices. All nine security fixes have been extracted as local commits on branches based on `main`, with focused offline checks; none is pushed. Task 10 reconciliation is partial. The Cargo-only live opt-in and `justfile` removal are local and uncommitted. The offline integration tests (Slices 8–9) have not been implemented; no qualifying Reddit response evidence has been found yet.
+The nine security fixes and the live-test opt-in were split out of the combined branch into draft pull requests #9 to #18, each based on `main`. PR #8 is stacked on `audit/security-and-opt-in-base` (which merges those branches) and holds only the remaining work; the extracted fixes keep their own regression tests. The offline integration tests (Slices 8 and 9) have not been implemented, and no qualifying Reddit response evidence has been found yet.
 
 ## Artifacts
 
@@ -38,7 +38,7 @@ Combined PR #8 (open, not draft) holds the original seven slices. All nine secur
 
 ## Next action
 
-Wait for the maintainer to decide the disclosure route and authorise publication. See the execution record in `security-split-progress.md` outside this repository (under `D:/src/redlib-review/`). Do not push, open PRs or reduce PR #8 until that is settled.
+Review and merge #9 to #18, then change #8's base to `main` and resolve the test-module conflicts described in its description. Slices 8 and 9 still need response evidence before any fake Reddit is built.
 
 ## References
 

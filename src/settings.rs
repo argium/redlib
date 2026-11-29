@@ -468,16 +468,16 @@ mod tests {
 
 	#[tokio::test]
 	async fn redirect_safety_settings_update() {
-		for target in ["//evil.com", "/%5Cevil.com", "https://evil.com"] {
+		for target in ["//example.invalid", "/%5Cexample.invalid", "https://example.invalid"] {
 			let req = Request::get(format!("/settings/update?redirect={target}&theme=dark")).body(Body::empty()).unwrap();
 			let location = update(req).await.unwrap().headers()["Location"].to_str().unwrap().to_string();
-			// Only a same-site path may be followed; `https://evil.com` becomes the harmless path `/https://evil.com`.
+			// Only a same-site path may be followed; `https://example.invalid` becomes the harmless path `/https://example.invalid`.
 			assert!(
 				location.starts_with('/') && !location.starts_with("//") && !location.starts_with("/\\"),
 				"{target} redirected to {location}"
 			);
 		}
-		let req = Request::get("/settings/update?redirect=//evil.com").body(Body::empty()).unwrap();
+		let req = Request::get("/settings/update?redirect=//example.invalid").body(Body::empty()).unwrap();
 		assert_eq!(update(req).await.unwrap().headers()["Location"], "/");
 	}
 

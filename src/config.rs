@@ -245,7 +245,6 @@ mod tests {
 		assert!(crate::utils::sfw_only())
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_rejects_malformed_toml() {
 		write("redlib.toml", "REDLIB_SFW_ONLY = ").unwrap();
@@ -253,7 +252,6 @@ mod tests {
 		assert!(error.contains("redlib.toml"), "{error}");
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_rejects_unreadable_config() {
 		// A directory with the config's name exists but cannot be read as a file.
@@ -262,21 +260,18 @@ mod tests {
 		assert!(error.contains("redlib.toml"), "{error}");
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_rejects_malformed_legacy_file() {
 		write("libreddit.toml", "REDLIB_SFW_ONLY = ").unwrap();
 		assert!(Config::try_load().unwrap_err().contains("libreddit.toml"));
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_accepts_missing_files() {
 		let config = Config::try_load().unwrap();
 		assert_eq!(config.sfw_only, None);
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_fails_on_dangling_symlink() {
 		#[cfg(unix)]
@@ -291,7 +286,6 @@ mod tests {
 		assert!(error.contains("redlib.toml"), "{error}");
 	}
 
-	#[test]
 	#[sealed_test]
 	fn startup_config_and_bind_reads_valid_file() {
 		write("redlib.toml", r#"REDLIB_SFW_ONLY = "on""#).unwrap();
