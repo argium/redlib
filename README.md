@@ -373,7 +373,9 @@ REDLIB_DEFAULT_SHOW_NSFW=on redlib
 REDLIB_DEFAULT_WIDE=on REDLIB_DEFAULT_THEME=dark redlib -r
 ```
 
-You can also configure Redlib with a configuration file named `redlib.toml`. For example:
+Redlib stops with a non-zero exit status if `redlib.toml` exists but cannot be read or parsed, rather than starting with the wrong settings.
+
+You can configure Redlib with a configuration file named `redlib.toml`. For example:
 
 ```toml
 REDLIB_DEFAULT_WIDE = "on"
