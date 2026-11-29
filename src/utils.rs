@@ -362,6 +362,11 @@ impl Post {
 			Err(msg) => return Err(msg),
 		};
 
+		Self::from_listing(&res).await
+	}
+
+	/// Parse a listing response into posts and the "after" value
+	pub async fn from_listing(res: &Value) -> Result<(Vec<Self>, String), String> {
 		// Fetch the list of posts from the JSON response
 		let Some(post_list) = res["data"]["children"].as_array() else {
 			return Err("No posts found".to_string());
@@ -372,6 +377,12 @@ impl Post {
 		// For each post from posts list
 		for post in post_list {
 			let data = &post["data"];
+
+			// Listings, search and RSS all come through here. On an SFW-only instance, require an explicit
+			// `over_18: false` so an entry without a usable classification cannot slip through.
+			if sfw_only() && data["over_18"].as_bool() != Some(false) {
+				continue;
+			}
 
 			let (rel_time, created) = time(data["created_utc"].as_f64().unwrap_or_default());
 			let created_ts = data["created_utc"].as_f64().unwrap_or_default().round() as u64;
@@ -1065,6 +1076,11 @@ pub fn param(path: &str, value: &str) -> Option<String> {
 
 /// Retrieve the value of a setting by name
 pub fn setting(req: &Request<Body>, name: &str) -> String {
+	// An SFW-only instance ignores the visitor's (and the config default's) wish to see NSFW posts.
+	if name == "show_nsfw" && sfw_only() {
+		return "off".to_string();
+	}
+
 	// Parse a cookie value from request
 
 	// If this was called with "subscriptions" and the "subscriptions" cookie has a value
@@ -1513,6 +1529,19 @@ pub async fn info(req: Request<Body>, msg: &str) -> Result<Response<Body>, Strin
 	Ok(Response::builder().status(200).header("content-type", "text/html").body(body.into()).unwrap_or_default())
 }
 
+/// Resolves the metadata lookup that decides whether a page is NSFW. Outside
+/// SFW-only mode a failed lookup falls back to the default (not NSFW).
+///
+/// An SFW-only instance must not guess: a default of "not NSFW" would let an
+/// NSFW community or user through, so the error is passed on.
+pub fn gating_metadata<T: Default>(lookup: Result<T, String>, sfw_only: bool) -> Result<T, String> {
+	if sfw_only {
+		lookup
+	} else {
+		Ok(lookup.unwrap_or_default())
+	}
+}
+
 /// Returns true if the config/env variable `REDLIB_SFW_ONLY` carries the
 /// value `on`.
 ///
@@ -1684,7 +1713,6 @@ mod tests {
 		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
 	}
 
-	use super::{deflate_compress, deflate_decompress_limited, format_num, format_url, render_bullet_lists, rewrite_emotes, rewrite_urls, url_path_basename, Post, Preferences};
 
 	use super::redirect;
 
@@ -1716,6 +1744,61 @@ mod tests {
 			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
 			"fallback body must escape the attribute"
 		);
+	}
+
+	use super::{
+		deflate_compress, deflate_decompress_limited, format_num, format_url, gating_metadata, render_bullet_lists, rewrite_emotes, rewrite_urls, should_be_nsfw_gated, url_path_basename,
+		Post, Preferences,
+	};
+	use hyper::{Body, Request};
+	use sealed_test::prelude::*;
+
+	fn listing_fixture() -> serde_json::Value {
+		serde_json::json!({ "data": { "after": "t3_next", "children": [
+			{ "data": { "id": "nsfw1", "title": "adult", "over_18": true } },
+			{ "data": { "id": "unknown1", "title": "unclassified" } },
+			{ "data": { "id": "safe1", "title": "family", "over_18": false } },
+		] } })
+	}
+
+	fn request_with_cookie(cookie: &str) -> Request<Body> {
+		Request::get("/r/all").header("Cookie", cookie).body(Body::empty()).unwrap()
+	}
+
+	#[tokio::test]
+	async fn sfw_only_enforcement_keeps_posts_when_instance_allows_nsfw() {
+		let (posts, after) = Post::from_listing(&listing_fixture()).await.unwrap();
+		assert_eq!(posts.iter().map(|post| post.id.as_str()).collect::<Vec<_>>(), ["nsfw1", "unknown1", "safe1"]);
+		assert_eq!(after, "t3_next");
+	}
+
+	#[tokio::test]
+	#[sealed_test(env = [("REDLIB_SFW_ONLY", "on")])]
+	async fn sfw_only_enforcement_drops_nsfw_listing_posts() {
+		let (posts, _) = Post::from_listing(&listing_fixture()).await.unwrap();
+		assert_eq!(posts.iter().map(|post| post.id.as_str()).collect::<Vec<_>>(), ["safe1"]);
+	}
+
+	#[test]
+	#[sealed_test(env = [("REDLIB_SFW_ONLY", "on")])]
+	fn sfw_only_enforcement_ignores_show_nsfw_cookie() {
+		let req = request_with_cookie("show_nsfw=on");
+		assert_eq!(Preferences::new(&req).show_nsfw, "off");
+		assert!(should_be_nsfw_gated(&req, "/r/all"));
+	}
+
+	#[test]
+	fn sfw_only_enforcement_honours_show_nsfw_cookie_when_instance_allows_it() {
+		let req = request_with_cookie("show_nsfw=on");
+		assert_eq!(Preferences::new(&req).show_nsfw, "on");
+		assert!(!should_be_nsfw_gated(&req, "/r/all"));
+	}
+
+	#[test]
+	fn sfw_only_enforcement_fails_closed_on_metadata_error() {
+		assert_eq!(gating_metadata::<String>(Err("down".to_string()), true), Err("down".to_string()));
+		assert_eq!(gating_metadata::<String>(Err("down".to_string()), false), Ok(String::new()));
+		assert_eq!(gating_metadata(Ok("sub".to_string()), true), Ok("sub".to_string()));
 	}
 
 	#[test]
