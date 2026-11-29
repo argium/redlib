@@ -12,9 +12,6 @@ edition = "2021"
 rust-version = "1.81"
 default-run = "redlib"
 
-[features]
-live-reddit-tests = []
-
 [dependencies]
 askama = { version = "0.14.0", default-features = false, features = [
     "std",

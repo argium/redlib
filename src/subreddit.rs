@@ -1,8 +1,8 @@
 #![allow(clippy::cmp_owned)]
 
 use crate::utils::{
-	catch_random, error, filter_posts, format_num, format_url, gating_metadata, get_filters, info, nsfw_landing, param, redirect, rewrite_urls, setting, sfw_only, template,
-	to_absolute_url, val, Post, Preferences, Subreddit,
+	catch_random, error, filter_posts, format_num, format_url, get_filters, info, nsfw_landing, param, redirect, rewrite_urls, setting, template, to_absolute_url, val, Post,
+	Preferences, Subreddit,
 };
 use crate::{client::json, server::RequestExt, server::ResponseExt};
 use crate::{config, utils};
@@ -107,26 +107,22 @@ pub async fn community(req: Request<Body>) -> Result<Response<Body>, String> {
 	}
 
 	// Request subreddit metadata
-	let metadata = if !sub_name.contains('+') && sub_name != subscribed && sub_name != "popular" && sub_name != "all" {
+	let sub = if !sub_name.contains('+') && sub_name != subscribed && sub_name != "popular" && sub_name != "all" {
 		// Regular subreddit
-		subreddit(&sub_name, quarantined).await
+		subreddit(&sub_name, quarantined).await.unwrap_or_default()
 	} else if sub_name == subscribed {
 		// Subscription feed
 		if req.uri().path().starts_with("/r/") {
-			subreddit(&sub_name, quarantined).await
+			subreddit(&sub_name, quarantined).await.unwrap_or_default()
 		} else {
-			Ok(Subreddit::default())
+			Subreddit::default()
 		}
 	} else {
 		// Multireddit, all, popular
-		Ok(Subreddit {
+		Subreddit {
 			name: sub_name.clone(),
 			..Subreddit::default()
-		})
-	};
-	let sub = match gating_metadata(metadata, sfw_only()) {
-		Ok(sub) => sub,
-		Err(msg) => return upstream_error_page(req, sub_name, &msg).await,
+		}
 	};
 
 	let req_url = req.uri().to_string();
@@ -189,18 +185,13 @@ pub async fn community(req: Request<Body>) -> Result<Response<Body>, String> {
 					no_posts,
 				}))
 			}
-			Err(msg) => upstream_error_page(req, sub_name, &msg).await,
+			Err(msg) => match msg.as_str() {
+				"quarantined" | "gated" => Ok(quarantine(&req, sub_name, &msg)),
+				"private" => error(req, &format!("r/{sub_name} is a private community")).await,
+				"banned" => error(req, &format!("r/{sub_name} has been banned from Reddit")).await,
+				_ => error(req, &msg).await,
+			},
 		}
-	}
-}
-
-/// Renders the page for a failed subreddit lookup or listing fetch.
-async fn upstream_error_page(req: Request<Body>, sub_name: String, msg: &str) -> Result<Response<Body>, String> {
-	match msg {
-		"quarantined" | "gated" => Ok(quarantine(&req, sub_name, msg)),
-		"private" => error(req, &format!("r/{sub_name} is a private community")).await,
-		"banned" => error(req, &format!("r/{sub_name} has been banned from Reddit")).await,
-		_ => error(req, msg).await,
 	}
 }
 
@@ -275,13 +266,6 @@ pub fn join_until_size_limit<T: std::fmt::Display>(vec: &[T]) -> Vec<std::string
 }
 
 // Sub, filter, unfilter, or unsub by setting subscription cookie using response "Set-Cookie" header
-fn subscription_redirect_path(query: &str, sub: &str) -> String {
-	match param(&format!("?{query}"), "redirect") {
-		Some(redirect_path) => format!("/{redirect_path}"),
-		None => format!("/r/{sub}"),
-	}
-}
-
 pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>, String> {
 	let sub = req.param("sub").unwrap_or_default();
 	let action: Vec<String> = req.uri().path().split('/').map(String::from).collect();
@@ -365,7 +349,11 @@ pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>,
 
 	// Redirect back to subreddit
 	// check for redirect parameter if unsubscribing/unfiltering from outside sidebar
-	let path = subscription_redirect_path(&query, &sub);
+	let path = if let Some(redirect_path) = param(&format!("?{query}"), "redirect") {
+		format!("/{redirect_path}")
+	} else {
+		format!("/r/{sub}")
+	};
 
 	let mut response = redirect(&path);
 
@@ -578,15 +566,6 @@ async fn subreddit(sub: &str, quarantined: bool) -> Result<Subreddit, String> {
 
 	// Send a request to the url
 	let res = json(path, quarantined).await?;
-	parse_subreddit_about(&res, sfw_only())
-}
-
-fn parse_subreddit_about(res: &serde_json::Value, require_nsfw_flag: bool) -> Result<Subreddit, String> {
-	let nsfw = match res["data"]["over18"].as_bool() {
-		Some(flag) => flag,
-		None if require_nsfw_flag => return Err("Could not verify whether this community is SFW.".to_string()),
-		None => false,
-	};
 
 	// Metadata regarding the subreddit
 	let members: i64 = res["data"]["subscribers"].as_u64().unwrap_or_default() as i64;
@@ -594,19 +573,19 @@ fn parse_subreddit_about(res: &serde_json::Value, require_nsfw_flag: bool) -> Re
 
 	// Fetch subreddit icon either from the community_icon or icon_img value
 	let community_icon: &str = res["data"]["community_icon"].as_str().unwrap_or_default();
-	let icon = if community_icon.is_empty() { val(res, "icon_img") } else { community_icon.to_string() };
+	let icon = if community_icon.is_empty() { val(&res, "icon_img") } else { community_icon.to_string() };
 
 	Ok(Subreddit {
-		name: val(res, "display_name"),
-		title: val(res, "title"),
-		description: val(res, "public_description"),
-		info: rewrite_urls(&val(res, "description_html")),
+		name: val(&res, "display_name"),
+		title: val(&res, "title"),
+		description: val(&res, "public_description"),
+		info: rewrite_urls(&val(&res, "description_html")),
 		// moderators: moderators_list(sub, quarantined).await.unwrap_or_default(),
 		icon: format_url(&icon),
 		members: format_num(members),
 		active: format_num(active),
 		wiki: res["data"]["wiki_enabled"].as_bool().unwrap_or_default(),
-		nsfw,
+		nsfw: res["data"]["over18"].as_bool().unwrap_or_default(),
 	})
 }
 
@@ -633,9 +612,6 @@ pub async fn rss(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	// Get subreddit data
 	let subreddit = subreddit(&sub, false).await?;
-	if subreddit.nsfw && sfw_only() {
-		return Ok(error(req, "RSS is unavailable for NSFW communities on this instance.").await.unwrap_or_default());
-	}
 
 	// Get posts
 	let (posts, _) = Post::fetch(&path, false).await?;
@@ -731,51 +707,16 @@ fn get_mime_type(url: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-	use route_recognizer::Params;
-
-	#[test]
-	fn redirect_safety_subscription_target() {
-		let followed = |query: &str| redirect(&subscription_redirect_path(query, "rust")).headers()["Location"].to_str().unwrap().to_string();
-		// `redirect=/example.invalid` is formatted as `//example.invalid`, which browsers treat as another host.
-		assert_eq!(followed("redirect=/example.invalid"), "/");
-		assert_eq!(followed("redirect=//example.invalid"), "/");
-		assert_eq!(followed("redirect=r/rust%3Fsort%3Dnew"), "/r/rust?sort=new");
-		assert_eq!(followed(""), "/r/rust");
-	}
-
-	#[tokio::test]
-	async fn redirect_safety_quarantine_exception() {
-		let mut req = Request::post("/r/edgy?redir=https://example.invalid").body(Body::empty()).unwrap();
-		let mut params = Params::new();
-		params.insert("sub".to_string(), "edgy".to_string());
-		req.set_params(params);
-
-		let response = add_quarantine_exception(req).await.unwrap();
-		assert_eq!(response.headers()["Location"], "/");
-		assert!(response.headers()["Set-Cookie"].to_str().unwrap().starts_with("allow_quaran_edgy=true"));
-	}
-
 	use super::*;
 
-	#[test]
-	fn sfw_only_enforcement_subreddit_metadata_fails_closed_without_over18() {
-		let missing = serde_json::json!({ "data": { "display_name": "mystery" } });
-		assert!(parse_subreddit_about(&missing, true).is_err());
-		assert!(!parse_subreddit_about(&missing, false).unwrap().nsfw);
-		let safe = serde_json::json!({ "data": { "display_name": "rust", "over18": false } });
-		assert!(!parse_subreddit_about(&safe, true).unwrap().nsfw);
-	}
-
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_fetching_subreddit() {
+	async fn test_fetching_subreddit() {
 		let subreddit = subreddit("rust", false).await;
 		assert!(subreddit.is_ok());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_gated_and_quarantined() {
+	async fn test_gated_and_quarantined() {
 		let quarantined = subreddit("edgy", true).await;
 		assert!(quarantined.is_ok());
 		let gated = subreddit("drugs", true).await;

@@ -32,20 +32,11 @@ const ALTERNATIVE_REDDIT_DNS_HOST: &str = "dualstack.reddit.map.fastly.net";
 
 pub static CLIENT: LazyLock<WreqClient> = LazyLock::new(build_client);
 
-pub static OAUTH_CLIENT: LazyLock<ArcSwap<Oauth>> = LazyLock::new(initial_oauth_client);
-
-/// Authenticates with Reddit and starts the token refresh daemon.
-fn initial_oauth_client() -> ArcSwap<Oauth> {
-	// An offline test that points the client at a fake Reddit must not authenticate with the real one.
-	#[cfg(test)]
-	if FAKE_UPSTREAM.get().is_some() {
-		return ArcSwap::new(Oauth::offline_for_tests().into());
-	}
-
+pub static OAUTH_CLIENT: LazyLock<ArcSwap<Oauth>> = LazyLock::new(|| {
 	let client = block_on(Oauth::new());
 	tokio::spawn(token_daemon());
 	ArcSwap::new(client.into())
-}
+});
 
 pub static OAUTH_RATELIMIT_REMAINING: AtomicU16 = AtomicU16::new(99);
 
@@ -96,11 +87,12 @@ pub fn build_client() -> WreqClient {
 		.build();
 
 	info!("Building Wreq client with random emulation");
-	let builder = WreqClient::builder().emulation(emulation).redirect(Policy::none()).dns_resolver(RedditDnsResolver);
-	// Loopback tests must not be sent through a proxy from the environment.
-	#[cfg(test)]
-	let builder = builder.no_proxy();
-	builder.build().expect("Should always be able to build a client")
+	WreqClient::builder()
+		.emulation(emulation)
+		.redirect(Policy::none())
+		.dns_resolver(RedditDnsResolver)
+		.build()
+		.expect("Should always be able to build a client")
 }
 
 /// Gets the canonical path for a resource on Reddit. This is accomplished by
@@ -246,34 +238,10 @@ pub async fn proxy(req: HyperRequest<Body>, format: &str) -> Result<HyperRespons
 		.map_err(|e| e.to_string())
 }
 
-/// Where Reddit API requests go. Tests can point this at a loopback fake with
-/// [`use_fake_upstream`]; production always uses Reddit.
-#[cfg(not(test))]
-fn upstream_base() -> &'static str {
-	REDDIT_URL_BASE
-}
-
-#[cfg(test)]
-static FAKE_UPSTREAM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-
-#[cfg(test)]
-fn upstream_base() -> &'static str {
-	FAKE_UPSTREAM.get().copied().unwrap_or(REDDIT_URL_BASE)
-}
-
-/// Sends this process's Reddit API requests to `base` (for example `http://127.0.0.1:4000`).
-/// It can be set once per process; offline tests that use it run in their own process.
-#[cfg(test)]
-pub(crate) fn use_fake_upstream(base: &str) {
-	FAKE_UPSTREAM
-		.set(Box::leak(base.to_string().into_boxed_str()))
-		.expect("the fake upstream is set once per process");
-}
-
 /// Makes a GET request to Reddit at `path`. By default, this will honor HTTP
 /// 3xx codes Reddit returns and will automatically redirect.
 fn reddit_get(path: String, quarantine: bool) -> Boxed<Result<WreqResponse, String>> {
-	request(&Method::GET, path, true, quarantine, upstream_base(), REDDIT_URL_BASE_HOST)
+	request(&Method::GET, path, true, quarantine, REDDIT_URL_BASE, REDDIT_URL_BASE_HOST)
 }
 
 /// Makes a HEAD request to Reddit at `path, using the short URL base. This will not follow redirects.
@@ -624,10 +592,8 @@ impl IntoHyperResponse for WreqResponse {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	#[cfg(feature = "live-reddit-tests")]
 	use {crate::config::get_setting, sealed_test::prelude::*};
 
-	#[cfg(feature = "live-reddit-tests")]
 	const POPULAR_URL: &str = "/r/popular/hot.json?&raw_json=1&geo_filter=GLOBAL";
 
 	#[test]
@@ -689,15 +655,14 @@ mod tests {
 		}
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_rate_limit_check() {
+	async fn test_rate_limit_check() {
 		rate_limit_check().await.unwrap();
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[test]
 	#[sealed_test(env = [("REDLIB_DEFAULT_SUBSCRIPTIONS", "rust")])]
-	fn live_reddit_default_subscriptions() {
+	fn test_default_subscriptions() {
 		tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
 			let subscriptions = get_setting("REDLIB_DEFAULT_SUBSCRIPTIONS");
 			assert!(subscriptions.is_some());
@@ -707,41 +672,36 @@ mod tests {
 		});
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_localization_popular() {
+	async fn test_localization_popular() {
 		let val = json(POPULAR_URL.to_string(), false).await.unwrap();
 		assert_eq!("GLOBAL", val["data"]["geo_filter"].as_str().unwrap());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_obfuscated_share_link() {
+	async fn test_obfuscated_share_link() {
 		let share_link = "/r/rust/s/kPgq8WNHRK".into();
 		// Correct link without share parameters
 		let canonical_link = "/r/rust/comments/18t5968/why_use_tuple_struct_over_standard_struct/kfbqlbc/".into();
 		assert_eq!(canonical_path(share_link, 3).await, Ok(Some(canonical_link)));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_private_sub() {
+	async fn test_private_sub() {
 		let link = json("/r/suicide/about.json?raw_json=1".into(), true).await;
 		assert!(link.is_err());
 		assert_eq!(link, Err("private".into()));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_banned_sub() {
+	async fn test_banned_sub() {
 		let link = json("/r/aaa/about.json?raw_json=1".into(), true).await;
 		assert!(link.is_err());
 		assert_eq!(link, Err("banned".into()));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_gated_sub() {
+	async fn test_gated_sub() {
 		// quarantine to false to specifically catch when we _don't_ catch it
 		let link = json("/r/drugs/about.json?raw_json=1".into(), false).await;
 		assert!(link.is_err());

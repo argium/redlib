@@ -1,13 +1,9 @@
 pub mod client;
 pub mod config;
 pub mod duplicates;
-#[cfg(test)]
-mod fake_reddit;
 pub mod instance_info;
 pub mod oauth;
 pub mod oauth_resources;
-#[cfg(test)]
-mod offline_integration_tests;
 pub mod post;
 pub mod search;
 pub mod server;
