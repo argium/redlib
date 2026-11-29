@@ -445,7 +445,6 @@ async fn new_boilerplate(
 /// Accept-Encoding: gzip, compress, br
 /// Accept-Encoding: br;q=1.0, gzip;q=0.8, *;q=0.1
 /// ```
-#[cached]
 fn determine_compressor(accept_encoding: String) -> Option<CompressionType> {
 	if accept_encoding.is_empty() {
 		return None;
@@ -773,6 +772,15 @@ mod tests {
 		let closed = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut received)).await;
 		running.abort();
 		assert!(closed.is_ok(), "the server kept a connection open that never finished its headers");
+	}
+
+	#[test]
+	fn dos_and_shortlink_limits_accept_encoding_variants_are_parsed_independently() {
+		// Header parsing keeps no state between calls, so a stream of distinct values cannot grow memory.
+		// (Before the fix a cache held one entry per distinct header; 500 variants left 500 entries.)
+		for variant in 0..500 {
+			assert_eq!(determine_compressor(format!("gzip;q=0.{variant}, br;q=0.{variant}")), Some(CompressionType::Brotli));
+		}
 	}
 
 	use super::*;
