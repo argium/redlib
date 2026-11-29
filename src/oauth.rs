@@ -503,7 +503,7 @@ fn choose<T: Copy>(list: &[T]) -> T {
 mod tests {
 	use super::*;
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_mobile_spoof_backend() {
 		// Test MobileSpoofAuth backend specifically
@@ -517,7 +517,7 @@ mod tests {
 		assert!(!backend.get_headers().is_empty());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_generic_web_backend() {
 		// Test GenericWebAuth backend specifically
@@ -530,20 +530,20 @@ mod tests {
 		assert!(!backend.user_agent().is_empty());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_oauth_client() {
 		// Integration test - tests the overall Oauth client
 		assert!(OAUTH_CLIENT.load_full().headers_map.contains_key("Authorization"));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_oauth_client_refresh() {
 		force_refresh_token().await;
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_oauth_token_exists() {
 		let client = OAUTH_CLIENT.load_full();
@@ -551,7 +551,7 @@ mod tests {
 		assert!(auth_header.starts_with("Bearer "));
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_oauth_headers_len() {
 		assert!(OAUTH_CLIENT.load_full().headers_map.len() >= 3);
