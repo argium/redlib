@@ -373,9 +373,7 @@ REDLIB_DEFAULT_SHOW_NSFW=on redlib
 REDLIB_DEFAULT_WIDE=on REDLIB_DEFAULT_THEME=dark redlib -r
 ```
 
-Redlib stops with a non-zero exit status if `redlib.toml` exists but cannot be read or parsed, rather than starting with the wrong settings.
-
-You can configure Redlib with a configuration file named `redlib.toml`. For example:
+You can also configure Redlib with a configuration file named `redlib.toml`. For example:
 
 ```toml
 REDLIB_DEFAULT_WIDE = "on"
@@ -485,9 +483,3 @@ winget install -i LLVM.LLVM
 # For tests.
 winget install GoLang.Go
 ```
-
-### Testing
-
-Run the default tests with `cargo test --locked`. They don't contact Reddit or other live services.
-
-The tests that do contact Reddit are a separate profile, `cargo test-live-reddit`. It enables the non-default `live-reddit-tests` Cargo feature, so a normal build doesn't compile them and neither `--ignored` nor `--include-ignored` can select them. It isn't part of local or CI verification: run it only when you intend to contact Reddit.

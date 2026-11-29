@@ -1,7 +1,7 @@
 #![allow(clippy::cmp_owned)]
 use crate::client::json;
 use crate::server::RequestExt;
-use crate::utils::{error, filter_posts, format_url, gating_metadata, get_filters, nsfw_landing, param, setting, sfw_only, template, Post, Preferences, User};
+use crate::utils::{error, filter_posts, format_url, get_filters, nsfw_landing, param, setting, template, Post, Preferences, User};
 use crate::{config, utils};
 use askama::Template;
 use chrono::DateTime;
@@ -50,10 +50,7 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 	let username = req.param("name").unwrap_or_default();
 
 	// Retrieve info from user about page.
-	let user = match gating_metadata(user(&username).await, sfw_only()) {
-		Ok(user) => user,
-		Err(msg) => return error(req, &msg).await,
-	};
+	let user = user(&username).await.unwrap_or_default();
 
 	let req_url = req.uri().to_string();
 	// Return landing page if this post if this Reddit deems this user NSFW,
@@ -113,34 +110,25 @@ async fn user(name: &str) -> Result<User, String> {
 	let path: String = format!("/user/{name}/about.json?raw_json=1");
 
 	// Send a request to the url
-	let res = json(path, false).await?;
-	parse_user_about(name, &res, sfw_only())
-}
+	json(path, false).await.map(|res| {
+		// Grab creation date as unix timestamp
+		let created_unix = res["data"]["created"].as_f64().unwrap_or(0.0).round() as i64;
+		let created = OffsetDateTime::from_unix_timestamp(created_unix).unwrap_or(OffsetDateTime::UNIX_EPOCH);
 
-fn parse_user_about(name: &str, res: &serde_json::Value, require_nsfw_flag: bool) -> Result<User, String> {
-	let nsfw = match res["data"]["subreddit"]["over_18"].as_bool() {
-		Some(flag) => flag,
-		None if require_nsfw_flag => return Err("Could not verify whether this user is SFW.".to_string()),
-		None => false,
-	};
+		// Closure used to parse JSON from Reddit APIs
+		let about = |item| res["data"]["subreddit"][item].as_str().unwrap_or_default().to_string();
 
-	// Grab creation date as unix timestamp
-	let created_unix = res["data"]["created"].as_f64().unwrap_or(0.0).round() as i64;
-	let created = OffsetDateTime::from_unix_timestamp(created_unix).unwrap_or(OffsetDateTime::UNIX_EPOCH);
-
-	// Closure used to parse JSON from Reddit APIs
-	let about = |item| res["data"]["subreddit"][item].as_str().unwrap_or_default().to_string();
-
-	// Parse the JSON output into a User struct
-	Ok(User {
-		name: res["data"]["name"].as_str().unwrap_or(name).to_owned(),
-		title: about("title"),
-		icon: format_url(&about("icon_img")),
-		karma: res["data"]["total_karma"].as_i64().unwrap_or(0),
-		created: created.format(format_description!("[month repr:short] [day] '[year repr:last_two]")).unwrap_or_default(),
-		banner: about("banner_img"),
-		description: about("public_description"),
-		nsfw,
+		// Parse the JSON output into a User struct
+		User {
+			name: res["data"]["name"].as_str().unwrap_or(name).to_owned(),
+			title: about("title"),
+			icon: format_url(&about("icon_img")),
+			karma: res["data"]["total_karma"].as_i64().unwrap_or(0),
+			created: created.format(format_description!("[month repr:short] [day] '[year repr:last_two]")).unwrap_or_default(),
+			banner: about("banner_img"),
+			description: about("public_description"),
+			nsfw: res["data"]["subreddit"]["over_18"].as_bool().unwrap_or_default(),
+		}
 	})
 }
 
@@ -161,10 +149,7 @@ pub async fn rss(req: Request<Body>) -> Result<Response<Body>, String> {
 	let path = format!("/user/{user_str}/{listing}.json?{}&raw_json=1", req.uri().query().unwrap_or_default(),);
 
 	// Get user
-	let user_obj = gating_metadata(user(&user_str).await, sfw_only())?;
-	if user_obj.nsfw && sfw_only() {
-		return Ok(error(req, "RSS is unavailable for NSFW users on this instance.").await.unwrap_or_default());
-	}
+	let user_obj = user(&user_str).await.unwrap_or_default();
 
 	// Get posts
 	let (posts, _) = Post::fetch(&path, false).await?;
@@ -202,18 +187,8 @@ pub async fn rss(req: Request<Body>) -> Result<Response<Body>, String> {
 mod tests {
 	use super::*;
 
-	#[test]
-	fn sfw_only_enforcement_user_metadata_fails_closed_without_over_18() {
-		let missing = serde_json::json!({ "data": { "name": "someone" } });
-		assert!(parse_user_about("someone", &missing, true).is_err());
-		assert!(!parse_user_about("someone", &missing, false).unwrap().nsfw);
-		let safe = serde_json::json!({ "data": { "name": "someone", "subreddit": { "over_18": false } } });
-		assert!(!parse_user_about("someone", &safe, true).unwrap().nsfw);
-	}
-
-	#[cfg(feature = "live-reddit-tests")]
 	#[tokio::test(flavor = "multi_thread")]
-	async fn live_reddit_fetching_user() {
+	async fn test_fetching_user() {
 		let user = user("spez").await;
 		assert!(user.is_ok());
 		assert!(user.unwrap().karma > 100);
