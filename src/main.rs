@@ -256,6 +256,10 @@ async fn main() {
 
 	let matches = cli().get_matches();
 
+	// Refuse invalid local configuration before contacting Reddit.
+	info!("Evaluating config.");
+	LazyLock::force(&config::CONFIG);
+
 	match rate_limit_check().await {
 		Ok(()) => {
 			info!("[✅] Rate limit check passed");
@@ -288,8 +292,6 @@ async fn main() {
 	// in OAUTH case, we need to retrieve the token to avoid paying penalty
 	// at first request
 
-	info!("Evaluating config.");
-	LazyLock::force(&config::CONFIG);
 	info!("Evaluating instance info.");
 	LazyLock::force(&instance_info::INSTANCE_INFO);
 	info!("Creating OAUTH client.");
