@@ -102,7 +102,8 @@ fn sfw_only_routes_replay_rss_refuses_an_nsfw_community_without_fetching_its_pos
 	});
 }
 
-#[sealed_test(env = [("REDLIB_SFW_ONLY", "on"), ("REDLIB_ENABLE_RSS", "on")])]
+// NO_PROXY keeps requests to the loopback fake off any proxy inherited from the environment.
+#[sealed_test(env = [("REDLIB_SFW_ONLY", "on"), ("REDLIB_ENABLE_RSS", "on"), ("NO_PROXY", "127.0.0.1")])]
 fn sfw_only_routes_replay_rss_serves_an_allowed_community() {
 	tokio::runtime::Runtime::new().unwrap().block_on(async {
 		let fake = FakeReddit::start(vec![
@@ -126,7 +127,9 @@ fn sfw_only_routes_replay_rss_serves_an_allowed_community() {
 		client::use_fake_upstream(&fake.base_url());
 		let redlib = serve_redlib().await;
 
-		let (status, body) = get(redlib, "/r/popular.rss", "").await;
+		let (status, body) = tokio::time::timeout(Duration::from_secs(10), get(redlib, "/r/popular.rss", ""))
+			.await
+			.expect("the RSS response and body were not received within 10 seconds");
 
 		assert_eq!(status, 200, "{body}");
 		let channel = rss::Channel::read_from(body.as_bytes()).expect("the allowed community should return a valid RSS feed");
