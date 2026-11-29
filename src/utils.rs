@@ -760,11 +760,34 @@ pub fn deflate_compress(i: Vec<u8>) -> Result<Vec<u8>, String> {
 	e.finish().into_result().map_err(|e| e.to_string())
 }
 
-pub fn deflate_decompress(i: Vec<u8>) -> Result<Vec<u8>, String> {
-	let mut decoder = Decoder::new(&i[..]);
+pub fn deflate_decompress_limited(i: Vec<u8>, max_bytes: u64) -> Result<Vec<u8>, String> {
+	let decoder = Decoder::new(&i[..]);
 	let mut out = Vec::new();
-	decoder.read_to_end(&mut out).map_err(|e| format!("Failed to read from gzip decoder: {e}"))?;
+	// Reading one byte past the limit tells "exactly at the limit" from "over it".
+	decoder
+		.take(max_bytes + 1)
+		.read_to_end(&mut out)
+		.map_err(|e| format!("Failed to read from gzip decoder: {e}"))?;
+	if out.len() as u64 > max_bytes {
+		return Err(format!("Decompressed data exceeds the limit of {max_bytes} bytes"));
+	}
 	Ok(out)
+}
+
+/// Reads a request body, failing as soon as it passes `max_bytes` instead of
+/// buffering whatever the client chooses to send.
+pub async fn read_body_limited(mut body: Body, max_bytes: usize) -> Result<Vec<u8>, String> {
+	use hyper::body::HttpBody;
+
+	let mut data = Vec::new();
+	while let Some(chunk) = body.data().await {
+		let chunk = chunk.map_err(|e| format!("Failed to read request body: {e}"))?;
+		if data.len() + chunk.len() > max_bytes {
+			return Err("Request body too large".to_string());
+		}
+		data.extend_from_slice(&chunk);
+	}
+	Ok(data)
 }
 
 /// Gets a `HashSet` of filters from the cookie in the given `Request`.
@@ -1452,12 +1475,28 @@ pub fn template(t: &impl Template) -> Response<Body> {
 		.unwrap_or_default()
 }
 
+/// Returns `path` when it is a same-site path, otherwise `/`. A single leading
+/// `/` is required: `//host` and `/\host` are read by browsers as another host,
+/// and control characters would split the `Location` header.
+pub fn sanitize_redirect_path(path: &str) -> String {
+	let is_same_site_path = path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\") && !path.chars().any(char::is_control);
+	if is_same_site_path {
+		path.to_string()
+	} else {
+		"/".to_string()
+	}
+}
+
+/// Redirects to a same-site path. Every caller goes through
+/// [`sanitize_redirect_path`], so user-supplied targets cannot leave the site.
 pub fn redirect(path: &str) -> Response<Body> {
+	let path = sanitize_redirect_path(path);
+	let escaped_path = htmlescape::encode_attribute(&path);
 	Response::builder()
 		.status(302)
 		.header("content-type", "text/html")
 		.header("Location", path)
-		.body(format!("Redirecting to <a href=\"{path}\">{path}</a>...").into())
+		.body(format!("Redirecting to <a href=\"{escaped_path}\">{escaped_path}</a>...").into())
 		.unwrap_or_default()
 }
 
@@ -1610,8 +1649,8 @@ pub fn to_absolute_url(relative_path: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::{
-		deflate_compress, deflate_decompress, format_num, format_url, gating_metadata, render_bullet_lists, rewrite_emotes, rewrite_urls, should_be_nsfw_gated, url_path_basename,
-		Post, Preferences,
+		deflate_compress, deflate_decompress_limited, format_num, format_url, gating_metadata, read_body_limited, redirect, render_bullet_lists, rewrite_emotes, rewrite_urls,
+		should_be_nsfw_gated, url_path_basename, Post, Preferences,
 	};
 	use hyper::{Body, Request};
 	use sealed_test::prelude::*;
@@ -1662,6 +1701,57 @@ mod tests {
 		assert_eq!(gating_metadata::<String>(Err("down".to_string()), true), Err("down".to_string()));
 		assert_eq!(gating_metadata::<String>(Err("down".to_string()), false), Ok(String::new()));
 		assert_eq!(gating_metadata(Ok("sub".to_string()), true), Ok("sub".to_string()));
+	}
+
+	const TEST_DECOMPRESSED_LIMIT: u64 = 1024 * 1024;
+
+	#[test]
+	fn dos_and_shortlink_limits_deflate_output_is_capped() {
+		let bomb = deflate_compress(vec![0; 2 * 1024 * 1024]).unwrap();
+		assert!(bomb.len() < 10_000, "the fixture should be a small payload that expands: {} bytes", bomb.len());
+		let error = deflate_decompress_limited(bomb, 1024 * 1024).unwrap_err();
+		assert!(error.contains("exceeds"), "{error}");
+
+		let at_limit = deflate_compress(vec![7; 1024]).unwrap();
+		assert_eq!(deflate_decompress_limited(at_limit.clone(), 1024).unwrap().len(), 1024);
+		assert!(deflate_decompress_limited(at_limit, 1023).is_err());
+	}
+
+	#[tokio::test]
+	async fn dos_and_shortlink_limits_body_reader_stops_at_the_cap() {
+		let body = || Body::wrap_stream(futures_lite::stream::iter((0..10).map(|_| Ok::<_, std::io::Error>(vec![b'a'; 100]))));
+		assert_eq!(read_body_limited(body(), 1000).await.unwrap().len(), 1000);
+		assert!(read_body_limited(body(), 999).await.unwrap_err().contains("too large"));
+	}
+
+	#[test]
+	fn redirect_safety_rejects_offsite_targets() {
+		for target in [
+			"//example.invalid",
+			"/\\example.invalid",
+			"https://example.invalid",
+			"example.invalid",
+			"/ok\r\nSet-Cookie: x=1",
+			"",
+			"///example.invalid",
+			"/\t/example.invalid",
+		] {
+			let response = redirect(target);
+			assert_eq!(response.headers()["Location"], "/", "{target:?} must not be followed");
+		}
+		assert_eq!(redirect("/r/rust?x=1&y=2").headers()["Location"], "/r/rust?x=1&y=2");
+		assert_eq!(redirect("/").headers()["Location"], "/");
+	}
+
+	#[tokio::test]
+	async fn redirect_safety_escapes_fallback_body() {
+		let response = redirect("/\"><b>literal</b>");
+		let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+		let body = std::str::from_utf8(&body).unwrap();
+		assert_eq!(
+			body, "Redirecting to <a href=\"&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;\">&#x2F;&quot;&gt;&lt;b&gt;literal&lt;&#x2F;b&gt;</a>...",
+			"fallback body must escape the attribute"
+		);
 	}
 
 	async fn parsed_body(selftext: &str) -> String {
@@ -1927,7 +2017,7 @@ How`s your monitor by the way? Any IPS bleed whatsoever? I either got lucky or t
 	fn test_known_good_configs_deserialization() {
 		for config in KNOWN_GOOD_CONFIGS {
 			let bytes = base2048::decode(config).unwrap();
-			let decompressed = deflate_decompress(bytes).unwrap();
+			let decompressed = deflate_decompress_limited(bytes, TEST_DECOMPRESSED_LIMIT).unwrap();
 			assert!(bincode::deserialize::<Preferences>(&decompressed).is_ok());
 		}
 	}
@@ -1936,7 +2026,7 @@ How`s your monitor by the way? Any IPS bleed whatsoever? I either got lucky or t
 	fn test_known_good_configs_full_round_trip() {
 		for config in KNOWN_GOOD_CONFIGS {
 			let bytes = base2048::decode(config).unwrap();
-			let decompressed = deflate_decompress(bytes).unwrap();
+			let decompressed = deflate_decompress_limited(bytes, TEST_DECOMPRESSED_LIMIT).unwrap();
 			let prefs: Preferences = bincode::deserialize(&decompressed).unwrap();
 			test_round_trip(&prefs, false);
 			test_round_trip(&prefs, true);
@@ -1946,7 +2036,11 @@ How`s your monitor by the way? Any IPS bleed whatsoever? I either got lucky or t
 	fn test_round_trip(input: &Preferences, compression: bool) {
 		let serialized = bincode::serialize(input).unwrap();
 		let compressed = if compression { deflate_compress(serialized).unwrap() } else { serialized };
-		let decompressed = if compression { deflate_decompress(compressed).unwrap() } else { compressed };
+		let decompressed = if compression {
+			deflate_decompress_limited(compressed, TEST_DECOMPRESSED_LIMIT).unwrap()
+		} else {
+			compressed
+		};
 		let deserialized: Preferences = bincode::deserialize(&decompressed).unwrap();
 		assert_eq!(*input, deserialized);
 	}
