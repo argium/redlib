@@ -266,6 +266,13 @@ pub fn join_until_size_limit<T: std::fmt::Display>(vec: &[T]) -> Vec<std::string
 }
 
 // Sub, filter, unfilter, or unsub by setting subscription cookie using response "Set-Cookie" header
+fn subscription_redirect_path(query: &str, sub: &str) -> String {
+	match param(&format!("?{query}"), "redirect") {
+		Some(redirect_path) => format!("/{redirect_path}"),
+		None => format!("/r/{sub}"),
+	}
+}
+
 pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>, String> {
 	let sub = req.param("sub").unwrap_or_default();
 	let action: Vec<String> = req.uri().path().split('/').map(String::from).collect();
@@ -349,11 +356,7 @@ pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>,
 
 	// Redirect back to subreddit
 	// check for redirect parameter if unsubscribing/unfiltering from outside sidebar
-	let path = if let Some(redirect_path) = param(&format!("?{query}"), "redirect") {
-		format!("/{redirect_path}")
-	} else {
-		format!("/r/{sub}")
-	};
+	let path = subscription_redirect_path(&query, &sub);
 
 	let mut response = redirect(&path);
 
@@ -707,7 +710,30 @@ fn get_mime_type(url: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-	#[cfg(feature = "online-tests")]
+	use route_recognizer::Params;
+
+	#[test]
+	fn redirect_safety_subscription_target() {
+		let followed = |query: &str| redirect(&subscription_redirect_path(query, "rust")).headers()["Location"].to_str().unwrap().to_string();
+		// `redirect=/example.invalid` is formatted as `//example.invalid`, which browsers treat as another host.
+		assert_eq!(followed("redirect=/example.invalid"), "/");
+		assert_eq!(followed("redirect=//example.invalid"), "/");
+		assert_eq!(followed("redirect=r/rust%3Fsort%3Dnew"), "/r/rust?sort=new");
+		assert_eq!(followed(""), "/r/rust");
+	}
+
+	#[tokio::test]
+	async fn redirect_safety_quarantine_exception() {
+		let mut req = Request::post("/r/edgy?redir=https://example.invalid").body(Body::empty()).unwrap();
+		let mut params = Params::new();
+		params.insert("sub".to_string(), "edgy".to_string());
+		req.set_params(params);
+
+		let response = add_quarantine_exception(req).await.unwrap();
+		assert_eq!(response.headers()["Location"], "/");
+		assert!(response.headers()["Set-Cookie"].to_str().unwrap().starts_with("allow_quaran_edgy=true"));
+	}
+
 	use super::*;
 
 	#[cfg(feature = "online-tests")]
