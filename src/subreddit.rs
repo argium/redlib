@@ -766,14 +766,14 @@ mod tests {
 		assert!(!parse_subreddit_about(&safe, true).unwrap().nsfw);
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_fetching_subreddit() {
 		let subreddit = subreddit("rust", false).await;
 		assert!(subreddit.is_ok());
 	}
 
-	#[cfg(feature = "live-reddit-tests")]
+	#[cfg(feature = "online-tests")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn live_reddit_gated_and_quarantined() {
 		let quarantined = subreddit("edgy", true).await;
