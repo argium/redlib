@@ -14,7 +14,7 @@ Two sources: PRAW's recorded API traffic, and Redlib's own token exchange observ
 | `about_nsfw_community.json` | The `t5` thing `madaidan` with `over18: true`, from `GET /subreddits/premium/?limit=100&raw_json=1` in `TestSubreddits.test_premium__with_premium.json`. | 2020-06-27 | `display_name`, `url`, `title`, description and image fields |
 | `api_401_invalid_token.json` | `GET /api/v1/me?raw_json=1`, status 401 with `www-authenticate: Bearer realm="reddit", error="invalid_token"`, in `TestAuthImplicit.test_implicit__with_invalid_token.json`. | 2016-08-08 | nothing |
 
-The fake sends the response headers recorded with the 2020 listing on every API reply: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`. The 2018 listing body was recorded with different headers (only `content-type`, `server`, `x-moose` and `cache-control`), so its headers are not the recorded ones. The 2018 listing body was recorded with different headers (only `content-type`, `server`, `x-moose` and `cache-control`), so its headers are not the recorded ones.
+The fake sends the response headers recorded with the 2020 listing on every API reply: `server: snooserv`, `content-type: application/json; charset=UTF-8`, `x-ratelimit-remaining: 423.0`, `x-ratelimit-reset: 411` and `x-ratelimit-used: 177`. The 2018 listing body was recorded with different headers (only `content-type`, `server`, `x-moose` and `cache-control`), so its headers are not the recorded ones.
 
 **Observed live through Redlib's own client, 2026-11-29**, from the development network, with a throwaway probe that was not committed. The token values and session headers are replaced.
 
