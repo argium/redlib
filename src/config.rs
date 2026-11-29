@@ -11,7 +11,7 @@ pub const DEFAULT_PUSHSHIFT_FRONTEND: &str = "undelete.pullpush.io";
 
 /// Stores the configuration parsed from the environment variables and the
 /// config file. `Config::Default()` contains None for each setting.
-/// When adding more config settings, add it to `Config::load`,
+/// When adding more config settings, add it to `Config::try_load`,
 /// `get_setting_from_config`, both below, as well as
 /// `instance_info::InstanceInfo.to_string`(), README.md and app.json.
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
@@ -63,6 +63,10 @@ pub struct Config {
 	#[serde(rename = "REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION")]
 	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_HLS_NOTIFICATION")]
 	pub(crate) default_hide_hls_notification: Option<String>,
+
+	#[serde(rename = "REDLIB_DEFAULT_AUTOPLAY_VIDEOS")]
+	#[serde(alias = "LIBREDDIT_DEFAULT_AUTOPLAY_VIDEOS")]
+	pub(crate) default_autoplay_videos: Option<String>,
 
 	#[serde(rename = "REDLIB_DEFAULT_HIDE_AWARDS")]
 	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_AWARDS")]
@@ -145,6 +149,7 @@ impl Config {
 			default_blur_nsfw: parse("REDLIB_DEFAULT_BLUR_NSFW"),
 			default_use_hls: parse("REDLIB_DEFAULT_USE_HLS"),
 			default_hide_hls_notification: parse("REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION"),
+			default_autoplay_videos: parse("REDLIB_DEFAULT_AUTOPLAY_VIDEOS"),
 			default_hide_awards: parse("REDLIB_DEFAULT_HIDE_AWARDS"),
 			default_hide_sidebar_and_summary: parse("REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY"),
 			default_hide_score: parse("REDLIB_DEFAULT_HIDE_SCORE"),
@@ -200,6 +205,7 @@ fn get_setting_from_config(name: &str, config: &Config) -> Option<String> {
 		"REDLIB_DEFAULT_USE_HLS" => config.default_use_hls.clone(),
 		"REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION" => config.default_hide_hls_notification.clone(),
 		"REDLIB_DEFAULT_WIDE" => config.default_wide.clone(),
+		"REDLIB_DEFAULT_AUTOPLAY_VIDEOS" => config.default_autoplay_videos.clone(),
 		"REDLIB_DEFAULT_HIDE_AWARDS" => config.default_hide_awards.clone(),
 		"REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY" => config.default_hide_sidebar_and_summary.clone(),
 		"REDLIB_DEFAULT_HIDE_SCORE" => config.default_hide_score.clone(),
@@ -223,6 +229,22 @@ pub fn get_setting(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+	use super::*;
+	use {sealed_test::prelude::*, std::fs::write};
+
+	#[test]
+	fn test_deserialize() {
+		// Must handle empty input
+		let result = toml::from_str::<Config>("");
+		assert!(result.is_ok(), "Error: {}", result.unwrap_err());
+	}
+
+	#[test]
+	#[sealed_test(env = [("REDLIB_SFW_ONLY", "on")])]
+	fn test_env_var() {
+		assert!(crate::utils::sfw_only())
+	}
+
 	#[sealed_test]
 	fn startup_config_and_bind_rejects_malformed_toml() {
 		write("redlib.toml", "REDLIB_SFW_ONLY = ").unwrap();
@@ -268,22 +290,6 @@ mod tests {
 	fn startup_config_and_bind_reads_valid_file() {
 		write("redlib.toml", r#"REDLIB_SFW_ONLY = "on""#).unwrap();
 		assert_eq!(Config::try_load().unwrap().sfw_only, Some("on".to_string()));
-	}
-
-	use super::*;
-	use {sealed_test::prelude::*, std::fs::write};
-
-	#[test]
-	fn test_deserialize() {
-		// Must handle empty input
-		let result = toml::from_str::<Config>("");
-		assert!(result.is_ok(), "Error: {}", result.unwrap_err());
-	}
-
-	#[test]
-	#[sealed_test(env = [("REDLIB_SFW_ONLY", "on")])]
-	fn test_env_var() {
-		assert!(crate::utils::sfw_only())
 	}
 
 	#[test]
@@ -334,6 +340,26 @@ mod tests {
 	#[sealed_test(env = [("REDLIB_DEFAULT_FILTERS", "news+bestof")])]
 	fn test_default_filters() {
 		assert_eq!(get_setting("REDLIB_DEFAULT_FILTERS"), Some("news+bestof".into()));
+	}
+
+	#[test]
+	#[sealed_test(env = [("REDLIB_DEFAULT_AUTOPLAY_VIDEOS", "on")])]
+	fn wiki_info_and_config_autoplay_default_is_applied_to_preferences() {
+		let request = hyper::Request::get("/").body(hyper::Body::empty()).unwrap();
+		assert_eq!(crate::utils::Preferences::new(&request).autoplay_videos, "on");
+	}
+
+	#[test]
+	fn wiki_info_and_config_app_json_env_names_are_config_keys() {
+		let config_keys = serde_json::to_value(Config::default()).unwrap();
+		let app_json: serde_json::Value = serde_json::from_str(include_str!("../app.json")).unwrap();
+		let unknown: Vec<_> = app_json["env"]
+			.as_object()
+			.unwrap()
+			.keys()
+			.filter(|name| config_keys.get(name.as_str()).is_none())
+			.collect();
+		assert!(unknown.is_empty(), "app.json names variables that Config does not read: {unknown:?}");
 	}
 
 	#[test]

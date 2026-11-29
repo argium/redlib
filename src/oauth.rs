@@ -1,13 +1,17 @@
 use crate::{
-	client::{CLIENT, OAUTH_CLIENT, OAUTH_IS_ROLLING_OVER, OAUTH_RATELIMIT_REMAINING},
+	client::{CLIENT, OAUTH_CLIENT, OAUTH_IS_ROLLING_OVER, OAUTH_RATELIMIT_REMAINING, OAUTH_TOKEN_EXPIRES_AT},
 	oauth_resources::ANDROID_APP_VERSION_LIST,
 };
 use base64::{engine::general_purpose, Engine as _};
 use log::{error, info, trace, warn};
 use serde_json::json;
-use std::{collections::HashMap, sync::atomic::Ordering, time::Duration};
+use std::{
+	collections::HashMap,
+	sync::atomic::{AtomicBool, Ordering},
+	time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tegen::tegen::TextGenerator;
-use tokio::time::{error::Elapsed, timeout};
+use tokio::time::timeout;
 
 const REDDIT_ANDROID_OAUTH_CLIENT_ID: &str = "ohXpoqrZYub1kg";
 
@@ -32,6 +36,13 @@ fn paced(wait: Duration) -> Duration {
 	}
 	wait
 }
+
+// Try the Android backend this many times before falling back to web auth.
+const OAUTH_FALLBACK_AFTER_FAILURES: u32 = 5;
+const OAUTH_MAX_FAILURES: u32 = 10;
+
+// How long a failed refresh holds off further refresh attempts.
+const OAUTH_RETRY_AFTER_FAILED_REFRESH: Duration = Duration::from_secs(60);
 
 // Response from OAuth backend authentication
 #[derive(Debug, Clone)]
@@ -99,47 +110,25 @@ impl Oauth {
 }
 
 impl Oauth {
-	/// Create a new OAuth client
+	/// Creates the OAuth client at startup, exiting the process if every
+	/// backend fails. Runtime refreshes use [`Oauth::try_new`] instead.
 	pub(crate) async fn new() -> Self {
-		// Try MobileSpoofAuth first, then fall back to GenericWebAuth
-		let mut failure_count = 0;
-		let mut backend = OauthBackendImpl::MobileSpoof(MobileSpoofAuth::new());
-
-		loop {
-			let attempt = Self::new_with_timeout_with_backend(backend.clone()).await;
-			match attempt {
-				Ok(Ok(oauth)) => {
-					info!("[✅] Successfully created OAuth client");
-					return oauth;
-				}
-				Ok(Err(e)) => {
-					error!("[⛔] Failed to create OAuth client: {}. Retrying in 5 seconds...", describe_auth_error(e));
-				}
-				Err(_) => {
-					error!("[⛔] Failed to create OAuth client before timeout. Retrying in 5 seconds...");
-				}
-			}
-
-			failure_count += 1;
-
-			// Switch to GenericWeb after 5 failures with MobileSpoof
-			if matches!(backend, OauthBackendImpl::MobileSpoof(_)) && failure_count >= 5 {
-				warn!("[🔄] MobileSpoofAuth failed 5 times. Falling back to GenericWebAuth...");
-				backend = OauthBackendImpl::GenericWeb(GenericWebAuth::new());
-			}
-
-			// Crash after 10 total failures
-			if failure_count >= 10 {
-				error!("[⛔] Failed to create OAuth client (mobile + generic)");
-				std::process::exit(1);
-			}
-
-			tokio::time::sleep(paced(OAUTH_TIMEOUT)).await;
-		}
+		Self::try_new().await.unwrap_or_else(|e| {
+			error!("[⛔] Failed to create OAuth client (mobile + generic): {e}");
+			std::process::exit(1);
+		})
 	}
 
-	async fn new_with_timeout_with_backend(mut backend: OauthBackendImpl) -> Result<Result<Self, AuthError>, Elapsed> {
-		timeout(OAUTH_TIMEOUT, async move {
+	/// Creates an OAuth client, trying the Android backend first and falling
+	/// back to web authentication. Returns the last error once every attempt fails.
+	pub(crate) async fn try_new() -> Result<Self, String> {
+		let oauth = authenticate_with_fallback(Self::authenticate_once, paced(OAUTH_TIMEOUT)).await?;
+		info!("[✅] Successfully created OAuth client");
+		Ok(oauth)
+	}
+
+	async fn authenticate_once(mut backend: OauthBackendImpl) -> Result<Self, String> {
+		let attempt = timeout(OAUTH_TIMEOUT, async move {
 			let response = backend.authenticate().await?;
 
 			// Build headers_map from backend headers + Authorization header
@@ -153,11 +142,23 @@ impl Oauth {
 				backend,
 			})
 		})
-		.await
+		.await;
+
+		match attempt {
+			Ok(Ok(oauth)) => Ok(oauth),
+			Ok(Err(error)) => Err(describe_auth_error(error)),
+			Err(_) => Err("timed out".to_string()),
+		}
 	}
 
 	pub fn user_agent(&self) -> &str {
 		self.backend.user_agent()
+	}
+
+	/// Publishes when this client's token expires, for `/healthz`. Call it whenever a client is installed.
+	pub(crate) fn record_token_expiry(&self) {
+		let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+		OAUTH_TOKEN_EXPIRES_AT.store(now.saturating_add(self.expires_in), Ordering::SeqCst);
 	}
 }
 
@@ -168,7 +169,8 @@ enum AuthError {
 	Field((serde_json::Value, &'static str)),
 }
 
-/// Keeps the raw auth response, which may contain a token, out of normal logs.
+/// Describes an authentication failure for logs. The raw auth response can
+/// contain the access token, so it is only logged at trace level.
 fn describe_auth_error(error: AuthError) -> String {
 	match error {
 		AuthError::Wreq(error) => error.to_string(),
@@ -198,8 +200,9 @@ pub async fn token_daemon() {
 		// Get expiry time - be sure to not hold the read lock
 		let expires_in = { OAUTH_CLIENT.load_full().expires_in };
 
-		// sleep for the expiry time minus 2 minutes
-		let duration = Duration::from_secs(expires_in - 120);
+		// Sleep until 2 minutes before expiry, but never spin if Reddit hands
+		// out a very short-lived token.
+		let duration = Duration::from_secs(expires_in.saturating_sub(120)).max(OAUTH_RETRY_AFTER_FAILED_REFRESH);
 
 		info!("[⏳] Waiting for {duration:?} seconds before refreshing OAuth token...");
 
@@ -207,24 +210,138 @@ pub async fn token_daemon() {
 
 		info!("[⌛] {duration:?} Elapsed! Refreshing OAuth token...");
 
-		// Refresh token - in its own scope
-		{
-			force_refresh_token().await;
+		// A failed refresh already waited out its cooldown. If a visitor-triggered
+		// refresh is running, check back shortly in case it fails.
+		loop {
+			match force_refresh_token().await {
+				RefreshOutcome::Refreshed => break,
+				RefreshOutcome::Failed => {}
+				RefreshOutcome::AlreadyRunning => tokio::time::sleep(OAUTH_TIMEOUT).await,
+			}
 		}
 	}
 }
 
-pub async fn force_refresh_token() {
-	if OAUTH_IS_ROLLING_OVER.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-		trace!("Skipping refresh token roll over, already in progress");
-		return;
-	}
+/// Runs `attempt` until it succeeds: first with the Android backend, then
+/// with web authentication after `OAUTH_FALLBACK_AFTER_FAILURES` failures.
+/// Returns the last error after `OAUTH_MAX_FAILURES` failures instead of
+/// exiting, so a runtime refresh can keep the current token.
+async fn authenticate_with_fallback<T, F, Fut>(mut attempt: F, retry_delay: Duration) -> Result<T, String>
+where
+	F: FnMut(OauthBackendImpl) -> Fut,
+	Fut: std::future::Future<Output = Result<T, String>>,
+{
+	let mut backend = OauthBackendImpl::MobileSpoof(MobileSpoofAuth::new());
+	let mut failures = 0;
 
+	loop {
+		let error = match attempt(backend.clone()).await {
+			Ok(value) => return Ok(value),
+			Err(error) => error,
+		};
+
+		failures += 1;
+		error!("[⛔] Failed to create OAuth client ({failures}/{OAUTH_MAX_FAILURES}): {error}");
+		if failures >= OAUTH_MAX_FAILURES {
+			return Err(error);
+		}
+
+		if failures == OAUTH_FALLBACK_AFTER_FAILURES && matches!(backend, OauthBackendImpl::MobileSpoof(_)) {
+			warn!("[🔄] MobileSpoofAuth failed {failures} times. Falling back to GenericWebAuth...");
+			backend = OauthBackendImpl::GenericWeb(GenericWebAuth::new());
+		}
+
+		tokio::time::sleep(retry_delay).await;
+	}
+}
+
+/// Holds the token-rollover flag for one refresh attempt and clears it when
+/// dropped, so a cancelled or panicking refresh cannot leave every later
+/// refresh skipped until restart.
+struct RolloverGuard(&'static AtomicBool);
+
+impl RolloverGuard {
+	/// Returns `None` when another refresh already holds the flag.
+	fn try_acquire(flag: &'static AtomicBool) -> Option<Self> {
+		flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Self(flag))
+	}
+}
+
+impl Drop for RolloverGuard {
+	fn drop(&mut self) {
+		self.0.store(false, Ordering::SeqCst);
+	}
+}
+
+/// Copies Reddit's device-identifying session headers so later token
+/// refreshes resend them. Values that are not visible ASCII are skipped.
+fn remember_session_headers(response_headers: &wreq::header::HeaderMap, remembered: &mut HashMap<String, String>) {
+	for name in ["x-reddit-loid", "x-reddit-session"] {
+		if let Some(value) = response_headers.get(name).and_then(|value| value.to_str().ok()) {
+			remembered.insert(name.to_owned(), value.to_owned());
+		}
+	}
+}
+
+/// The first 32 characters of a token, for diagnostics.
+fn token_preview(token: &str) -> &str {
+	token.char_indices().nth(32).map_or(token, |(end, _)| &token[..end])
+}
+
+/// What a call to [`force_refresh_token`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshOutcome {
+	/// A new client was authenticated and installed.
+	Refreshed,
+	/// Another refresh held the rollover flag, so nothing was done.
+	AlreadyRunning,
+	/// Authentication failed; the current client was kept.
+	Failed,
+}
+
+/// Runs one token refresh while holding `flag`, installing the new client on
+/// success. After a failure the flag stays held for `failure_cooldown`, so
+/// visitor requests (which spawn refreshes while the rate limit counter stays
+/// low) cannot hammer Reddit's auth endpoint during an outage.
+async fn roll_over<T>(
+	flag: &'static AtomicBool,
+	refresh: impl std::future::Future<Output = Result<T, String>>,
+	install: impl FnOnce(T),
+	failure_cooldown: Duration,
+) -> RefreshOutcome {
+	let Some(_guard) = RolloverGuard::try_acquire(flag) else {
+		trace!("Skipping refresh token roll over, already in progress");
+		return RefreshOutcome::AlreadyRunning;
+	};
+	match refresh.await {
+		Ok(client) => {
+			install(client);
+			RefreshOutcome::Refreshed
+		}
+		Err(e) => {
+			error!("[⛔] OAuth token refresh failed; keeping the current token for at least {failure_cooldown:?}: {e}");
+			tokio::time::sleep(failure_cooldown).await;
+			RefreshOutcome::Failed
+		}
+	}
+}
+
+/// Replaces the shared OAuth client with a freshly authenticated one. On
+/// failure the current client is kept and further refreshes are held off for
+/// `OAUTH_RETRY_AFTER_FAILED_REFRESH`.
+pub async fn force_refresh_token() -> RefreshOutcome {
 	trace!("Rolling over refresh token. Current rate limit: {}", OAUTH_RATELIMIT_REMAINING.load(Ordering::SeqCst));
-	let new_client = Oauth::new().await;
-	OAUTH_CLIENT.swap(new_client.into());
-	OAUTH_RATELIMIT_REMAINING.store(99, Ordering::SeqCst);
-	OAUTH_IS_ROLLING_OVER.store(false, Ordering::SeqCst);
+	roll_over(
+		&OAUTH_IS_ROLLING_OVER,
+		Oauth::try_new(),
+		|new_client| {
+			new_client.record_token_expiry();
+			OAUTH_CLIENT.swap(new_client.into());
+			OAUTH_RATELIMIT_REMAINING.store(99, Ordering::SeqCst);
+		},
+		paced(OAUTH_RETRY_AFTER_FAILED_REFRESH),
+	)
+	.await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -286,16 +403,7 @@ impl OauthBackend for MobileSpoofAuth {
 		// It's some kind of header that uniquely identifies the device.
 		// Not worried about the privacy implications, since this is randomly changed
 		// and really only as privacy-concerning as the OAuth token itself.
-		if let Some(header) = resp.headers().get("x-reddit-loid") {
-			let header_val: &wreq::header::HeaderValue = header;
-			self.additional_headers.insert("x-reddit-loid".to_owned(), header_val.to_str().unwrap().to_string());
-		}
-
-		// Same with x-reddit-session
-		if let Some(header) = resp.headers().get("x-reddit-session") {
-			let header_val: &wreq::header::HeaderValue = header;
-			self.additional_headers.insert("x-reddit-session".to_owned(), header_val.to_str().unwrap().to_string());
-		}
+		remember_session_headers(resp.headers(), &mut self.additional_headers);
 
 		trace!("Serializing response...");
 
@@ -317,7 +425,7 @@ impl OauthBackend for MobileSpoofAuth {
 			.as_u64()
 			.ok_or_else(|| AuthError::Field((json.clone(), "expires_in: as_u64")))?;
 
-		info!("[✅] Success - Retrieved token \"{}...\", expires in {}", &token[..32], expires_in);
+		info!("[✅] Success - Retrieved token \"{}...\", expires in {}", token_preview(&token), expires_in);
 
 		Ok(OauthResponse {
 			token,
@@ -399,16 +507,7 @@ impl OauthBackend for GenericWebAuth {
 		// It's some kind of header that uniquely identifies the device.
 		// Not worried about the privacy implications, since this is randomly changed
 		// and really only as privacy-concerning as the OAuth token itself.
-		if let Some(header) = resp.headers().get("x-reddit-loid") {
-			let header_val: &wreq::header::HeaderValue = header;
-			self.additional_headers.insert("x-reddit-loid".to_owned(), header_val.to_str().unwrap().to_string());
-		}
-
-		// Same with x-reddit-session
-		if let Some(header) = resp.headers().get("x-reddit-session") {
-			let header_val: &wreq::header::HeaderValue = header;
-			self.additional_headers.insert("x-reddit-session".to_owned(), header_val.to_str().unwrap().to_string());
-		}
+		remember_session_headers(resp.headers(), &mut self.additional_headers);
 
 		trace!("Serializing GenericWebAuth response...");
 
@@ -430,11 +529,7 @@ impl OauthBackend for GenericWebAuth {
 			.as_u64()
 			.ok_or_else(|| AuthError::Field((json.clone(), "expires_in: as_u64")))?;
 
-		info!(
-			"[✅] GenericWebAuth success - Retrieved token \"{}...\", expires in {}",
-			&token[..32.min(token.len())],
-			expires_in
-		);
+		info!("[✅] GenericWebAuth success - Retrieved token \"{}...\", expires in {}", token_preview(&token), expires_in);
 
 		// Insert a few necessary headers
 		self.additional_headers.insert("Origin".to_owned(), "https://www.reddit.com".to_owned());
@@ -580,5 +675,130 @@ mod tests {
 		// Test that both backends can be created
 		MobileSpoofAuth::new();
 		GenericWebAuth::new();
+	}
+
+	#[test]
+	fn rollover_guard_allows_one_holder_and_releases_on_drop() {
+		static FLAG: AtomicBool = AtomicBool::new(false);
+		let guard = RolloverGuard::try_acquire(&FLAG).expect("first refresh acquires the flag");
+		assert!(RolloverGuard::try_acquire(&FLAG).is_none(), "a second refresh must be skipped while one is running");
+		drop(guard);
+		assert!(!FLAG.load(Ordering::SeqCst));
+		assert!(RolloverGuard::try_acquire(&FLAG).is_some(), "a later refresh can run again");
+	}
+
+	#[tokio::test]
+	async fn failed_refresh_keeps_other_refreshes_out_during_its_cooldown() {
+		static FLAG: AtomicBool = AtomicBool::new(false);
+		let mut failed = Box::pin(roll_over(
+			&FLAG,
+			async { Err::<(), _>("reddit unavailable".to_string()) },
+			|_| {},
+			Duration::from_secs(3600),
+		));
+		assert!(
+			futures_lite::future::poll_once(&mut failed).await.is_none(),
+			"a failed refresh waits out its cooldown before releasing the flag"
+		);
+		assert_eq!(
+			roll_over(&FLAG, async { Ok(()) }, |_| {}, Duration::ZERO).await,
+			RefreshOutcome::AlreadyRunning,
+			"visitor requests must not start another refresh during the cooldown"
+		);
+		drop(failed);
+		assert!(!FLAG.load(Ordering::SeqCst), "cancelling the cooldown still releases the flag");
+	}
+
+	#[tokio::test]
+	async fn roll_over_reports_what_happened() {
+		static FLAG: AtomicBool = AtomicBool::new(false);
+		let mut installed = None;
+		assert_eq!(
+			roll_over(&FLAG, async { Ok(7) }, |client| installed = Some(client), Duration::ZERO).await,
+			RefreshOutcome::Refreshed
+		);
+		assert_eq!(installed, Some(7));
+		assert_eq!(
+			roll_over(&FLAG, async { Err::<(), _>("reddit unavailable".to_string()) }, |_| {}, Duration::ZERO).await,
+			RefreshOutcome::Failed
+		);
+		assert!(!FLAG.load(Ordering::SeqCst));
+	}
+
+	#[test]
+	fn rollover_guard_releases_when_refresh_panics() {
+		static FLAG: AtomicBool = AtomicBool::new(false);
+		let outcome = std::panic::catch_unwind(|| {
+			let _guard = RolloverGuard::try_acquire(&FLAG).unwrap();
+			panic!("authentication panicked");
+		});
+		assert!(outcome.is_err());
+		assert!(!FLAG.load(Ordering::SeqCst));
+	}
+
+	#[tokio::test]
+	async fn rollover_guard_releases_when_refresh_future_is_cancelled() {
+		static FLAG: AtomicBool = AtomicBool::new(false);
+		let refresh = async {
+			let _guard = RolloverGuard::try_acquire(&FLAG).unwrap();
+			std::future::pending::<()>().await;
+		};
+		// A visitor disconnecting drops the request future part-way through the refresh.
+		assert!(tokio::time::timeout(Duration::from_millis(10), refresh).await.is_err());
+		assert!(!FLAG.load(Ordering::SeqCst));
+	}
+
+	#[test]
+	fn remember_session_headers_skips_non_ascii_values() {
+		let mut response = wreq::header::HeaderMap::new();
+		response.insert("x-reddit-loid", wreq::header::HeaderValue::from_static("loid-123"));
+		response.insert("x-reddit-session", wreq::header::HeaderValue::from_bytes(b"caf\xe9").unwrap());
+		let mut remembered = HashMap::new();
+		remember_session_headers(&response, &mut remembered);
+		assert_eq!(remembered.get("x-reddit-loid").map(String::as_str), Some("loid-123"));
+		assert!(!remembered.contains_key("x-reddit-session"));
+	}
+
+	#[tokio::test]
+	async fn authentication_gives_up_with_an_error_after_falling_back_to_web_auth() {
+		let mut used_web_backend = Vec::new();
+		let outcome: Result<(), String> = authenticate_with_fallback(
+			|backend| {
+				used_web_backend.push(matches!(backend, OauthBackendImpl::GenericWeb(_)));
+				async { Err("reddit unavailable".to_string()) }
+			},
+			Duration::ZERO,
+		)
+		.await;
+		assert_eq!(outcome, Err("reddit unavailable".to_string()));
+		assert_eq!(used_web_backend, [vec![false; 5], vec![true; 5]].concat());
+	}
+
+	#[tokio::test]
+	async fn authentication_returns_the_first_success() {
+		let mut attempts = 0;
+		let outcome = authenticate_with_fallback(
+			|_| {
+				attempts += 1;
+				let attempt = attempts;
+				async move {
+					if attempt < 3 {
+						Err("flaky".to_string())
+					} else {
+						Ok(attempt)
+					}
+				}
+			},
+			Duration::ZERO,
+		)
+		.await;
+		assert_eq!(outcome, Ok(3));
+	}
+
+	#[test]
+	fn token_preview_never_panics() {
+		assert_eq!(token_preview("short"), "short");
+		assert_eq!(token_preview(&"a".repeat(40)), "a".repeat(32));
+		assert_eq!(token_preview(&"é".repeat(40)).chars().count(), 32);
 	}
 }
