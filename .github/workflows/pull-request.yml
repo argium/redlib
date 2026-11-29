@@ -38,7 +38,7 @@ jobs:
         with:
           tool: nextest
 
-      # Tests that need live Reddit are #[ignore]d, so a failure here is a real failure: no retries.
+      # This run does not enable the live-reddit-tests feature.
       - name: Run cargo nextest
         run: cargo nextest run --locked
 

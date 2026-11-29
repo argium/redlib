@@ -502,7 +502,11 @@ winget install -i LLVM.LLVM
 winget install GoLang.Go
 ```
 
-### Script tests
+### Testing
+
+Run the default offline Rust tests with `cargo test --locked`. They don't contact Reddit or other live services.
+
+The `test-live-reddit` profile (`cargo test-live-reddit`) runs only the live Reddit tests. It enables the non-default `live-reddit-tests` Cargo feature and is not part of local or CI verification. Run it only when you intend to contact Reddit.
 
 The browser scripts in `static/` are tested with Node's built-in test runner, so there are no packages to install (run on Node 26):
 
